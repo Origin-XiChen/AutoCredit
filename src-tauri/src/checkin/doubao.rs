@@ -350,7 +350,7 @@ impl Adapter for DoubaoAdapter {
         }
         Readiness {
             ready: true,
-            message: "已找到豆包客户端，签到时会自动启动".into(),
+            message: "已找到豆包客户端，签到时会自动启动或重启".into(),
             status: None,
         }
     }
@@ -371,9 +371,14 @@ impl Adapter for DoubaoAdapter {
             };
         }
         let Some(session) = open_page(None).await else {
+            let running = doubao_running().await;
             return DetectResult {
                 ok: true,
-                message: "已找到豆包客户端，签到时会自动启动".into(),
+                message: if running {
+                    "豆包正在运行，签到时将重启客户端以连接调试端口".into()
+                } else {
+                    "已找到豆包客户端，签到时会自动启动".into()
+                },
                 user_label: None,
             };
         };
@@ -411,10 +416,15 @@ impl Adapter for DoubaoAdapter {
             };
         }
         let Some(session) = open_page(None).await else {
+            let running = doubao_running().await;
             return ProbeResult {
                 checked_in: false,
                 status: RunStatus::Idle,
-                message: "豆包客户端未运行，签到时会自动启动".into(),
+                message: if running {
+                    "豆包正在运行，签到时将重启客户端以连接调试端口".into()
+                } else {
+                    "豆包客户端未运行，签到时会自动启动".into()
+                },
                 credits: None,
             };
         };
@@ -453,9 +463,14 @@ impl Adapter for DoubaoAdapter {
             };
         }
 
-        if let Err(message) = ensure_debug_port(&ctx).await {
+        if let Err(message) = ensure_debug_port(&ctx, true).await {
+            let inactive = message.contains("正在使用中") || message.contains("未开启调试端口");
             return Outcome {
-                status: RunStatus::Failed,
+                status: if inactive {
+                    RunStatus::Inactive
+                } else {
+                    RunStatus::Failed
+                },
                 message,
                 credits: None,
             };
@@ -614,13 +629,29 @@ async fn fetch_targets(timeout_ms: u64) -> Option<Vec<CdpTarget>> {
     )
 }
 
-async fn ensure_debug_port(ctx: &AdapterContext) -> Result<(), String> {
+async fn ensure_debug_port(ctx: &AdapterContext, allow_restart: bool) -> Result<(), String> {
     if fetch_targets(800).await.is_some() {
         return Ok(());
     }
     let Some(executable) = find_executable(ctx) else {
         return Err("未找到豆包桌面端，请先安装并登录豆包，或在设置中填写客户端路径".into());
     };
+
+    // 豆包已在运行但没有调试端口时，先尝试正常关闭再由本程序带调试端口启动。
+    if allow_restart && doubao_running().await {
+        close_doubao_gracefully().await;
+        let deadline = Instant::now() + Duration::from_millis(6000);
+        while Instant::now() < deadline {
+            if !doubao_running().await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+        if doubao_running().await {
+            return Err("豆包正在使用中，未能关闭以开启调试端口，已跳过本次签到".into());
+        }
+    }
+
     let mut command = Command::new(&executable);
     command
         .arg(format!("--remote-debugging-port={DEBUG_PORT}"))
@@ -639,8 +670,60 @@ async fn ensure_debug_port(ctx: &AdapterContext) -> Result<(), String> {
             return Ok(());
         }
     }
-    Err("未能连接豆包调试端口；若豆包已在运行，请先完全退出豆包后重试".into())
+    if doubao_running().await {
+        Err("豆包正在运行但未开启调试端口，请完全退出豆包后重试".into())
+    } else {
+        Err("未能连接豆包调试端口，请稍后重试".into())
+    }
 }
+
+#[cfg(windows)]
+fn hidden_command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    command.creation_flags(0x0800_0000);
+    command
+}
+
+#[cfg(not(windows))]
+fn hidden_command(program: &str) -> Command {
+    Command::new(program)
+}
+
+#[cfg(windows)]
+async fn doubao_running() -> bool {
+    let output = hidden_command("tasklist")
+        .args(["/FI", "IMAGENAME eq Doubao.exe", "/NH"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .await;
+    match output {
+        Ok(output) => String::from_utf8_lossy(&output.stdout)
+            .to_lowercase()
+            .contains("doubao.exe"),
+        Err(_) => false,
+    }
+}
+
+#[cfg(not(windows))]
+async fn doubao_running() -> bool {
+    false
+}
+
+#[cfg(windows)]
+async fn close_doubao_gracefully() {
+    let _ = hidden_command("taskkill")
+        .args(["/IM", "Doubao.exe"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
+}
+
+#[cfg(not(windows))]
+async fn close_doubao_gracefully() {}
 
 fn custom_executable_candidates(ctx: &AdapterContext) -> Vec<PathBuf> {
     let Some(custom) = ctx.custom_exe_path.as_deref() else {

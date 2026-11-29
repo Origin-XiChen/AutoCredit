@@ -122,8 +122,25 @@ impl WorkBuddyAdapter {
             }
         }
 
-        let text = fs::read_to_string(&file).map_err(|error| error.to_string())?;
-        let doc: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+        // 客户端运行时会频繁重写登录态文件，读到半截 JSON 时短暂重试。
+        let mut last_error = String::new();
+        let mut doc = None;
+        for attempt in 0..3 {
+            match fs::read_to_string(&file) {
+                Ok(text) => match serde_json::from_str::<Value>(&text) {
+                    Ok(value) => {
+                        doc = Some(value);
+                        break;
+                    }
+                    Err(error) => last_error = error.to_string(),
+                },
+                Err(error) => last_error = error.to_string(),
+            }
+            if attempt < 2 {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+        }
+        let doc = doc.ok_or(last_error)?;
         let empty = json!({});
         let auth = doc
             .get("auth")
@@ -571,14 +588,37 @@ fn custom_executable_candidates(ctx: &AdapterContext) -> Vec<PathBuf> {
 }
 
 fn find_executable(ctx: &AdapterContext) -> Option<PathBuf> {
-    for candidate in custom_executable_candidates(ctx) {
-        if candidate.exists() {
-            return Some(candidate);
+    if let Some(custom) = ctx.custom_exe_path.as_deref() {
+        let base = PathBuf::from(expand_user_path(custom));
+        if base.is_dir() {
+            if let Some(app) = versioned_app_executable(&base) {
+                return Some(app);
+            }
         }
+    }
+    for candidate in custom_executable_candidates(ctx) {
+        if !candidate.exists() {
+            continue;
+        }
+        if let Some(versioned) = versioned_app_beside(&candidate) {
+            return Some(versioned);
+        }
+        return Some(candidate);
     }
     let local = env::var("LOCALAPPDATA").unwrap_or_default();
     let program_files = env_path("ProgramFiles", "C:\\Program Files");
     let program_files_x86 = env_path("ProgramFiles(x86)", "C:\\Program Files (x86)");
+    // 优先使用 versions/<版本>/WorkBuddy-app.exe。根目录的 WorkBuddy.exe 在客户端
+    // 已运行时只会激活现有实例，无法以 ELECTRON_RUN_AS_NODE 执行解密脚本。
+    for root in [
+        PathBuf::from(&local).join("Programs").join("WorkBuddy"),
+        PathBuf::from(&program_files).join("WorkBuddy"),
+        PathBuf::from(&program_files_x86).join("WorkBuddy"),
+    ] {
+        if let Some(app) = versioned_app_executable(&root) {
+            return Some(app);
+        }
+    }
     let roots = unique_paths([
         PathBuf::from(&local).join("Programs"),
         PathBuf::from(&program_files),
@@ -605,6 +645,9 @@ fn find_executable(ctx: &AdapterContext) -> Option<PathBuf> {
     for root in roots {
         for dir in matching_directories(&root, |name| name_matches(name, &["workbuddy", "codebuddy"]))
         {
+            if let Some(app) = versioned_app_executable(&dir) {
+                return Some(app);
+            }
             for exe in [
                 dir.join("WorkBuddy.exe"),
                 dir.join("WorkBuddy").join("WorkBuddy.exe"),
@@ -619,6 +662,9 @@ fn find_executable(ctx: &AdapterContext) -> Option<PathBuf> {
         if let Ok(entries) = fs::read_dir(&root) {
             for entry in entries.flatten() {
                 let base = entry.path();
+                if let Some(app) = versioned_app_executable(&base) {
+                    return Some(app);
+                }
                 for exe in [
                     base.join("WorkBuddy.exe"),
                     base.join("WorkBuddy").join("WorkBuddy.exe"),
@@ -631,6 +677,48 @@ fn find_executable(ctx: &AdapterContext) -> Option<PathBuf> {
         }
     }
     None
+}
+
+fn versioned_app_executable(install_root: &Path) -> Option<PathBuf> {
+    let entries = fs::read_dir(install_root.join("versions")).ok()?;
+    let mut best: Option<(Vec<u64>, PathBuf)> = None;
+    for entry in entries.flatten() {
+        if !entry.path().is_dir() {
+            continue;
+        }
+        let exe = entry.path().join("WorkBuddy-app.exe");
+        if !exe.exists() {
+            continue;
+        }
+        let key = version_key(&entry.file_name().to_string_lossy());
+        if best
+            .as_ref()
+            .map(|(current, _)| key.as_slice() > current.as_slice())
+            .unwrap_or(true)
+        {
+            best = Some((key, exe));
+        }
+    }
+    best.map(|(_, exe)| exe)
+}
+
+fn version_key(value: &str) -> Vec<u64> {
+    value
+        .split(|ch: char| !ch.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse::<u64>().ok())
+        .collect()
+}
+
+fn versioned_app_beside(exe: &Path) -> Option<PathBuf> {
+    if exe
+        .file_name()?
+        .to_string_lossy()
+        .eq_ignore_ascii_case("WorkBuddy-app.exe")
+    {
+        return Some(exe.to_path_buf());
+    }
+    versioned_app_executable(exe.parent()?)
 }
 
 /// 与 store.rs 中的 data_dir 保持一致。
