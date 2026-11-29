@@ -191,6 +191,19 @@ fn decrypt_auth_value(value: &str) -> Result<TraeAuth, String> {
 }
 
 fn read_storage_info(path: &Path, custom: bool) -> Option<TraeStorageInfo> {
+    for attempt in 0..3 {
+        if let Some(info) = read_storage_once(path, custom) {
+            return Some(info);
+        }
+        if attempt < 2 {
+            // 客户端运行时会重写 storage.json，短暂重试避免读到半截内容。
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+    }
+    None
+}
+
+fn read_storage_once(path: &Path, custom: bool) -> Option<TraeStorageInfo> {
     let text = fs::read_to_string(path).ok()?;
     let storage: Value = serde_json::from_str(&text).ok()?;
     let raw = storage.get("iCubeAuthInfo://icube.cloudide")?;
@@ -388,34 +401,42 @@ async fn exchange_token(info: &TraeStorageInfo) -> Option<String> {
     pick_string(section, &["Token"])
 }
 
-async fn with_token<T, F, Fut>(info: &TraeStorageInfo, operation: F) -> Result<T, String>
+async fn with_token<T, F, Fut>(
+    info: &TraeStorageInfo,
+    custom_path: Option<&str>,
+    operation: F,
+) -> Result<T, String>
 where
     T: Send,
     F: Fn(String) -> Fut + Send,
     Fut: std::future::Future<Output = Result<(bool, T), String>> + Send,
 {
-    let now = chrono::Utc::now().timestamp_millis();
-    let mut token = info.auth.token.clone();
-    let expiring = match parse_timestamp(&info.auth.expired_at) {
-        None => true,
-        Some(at) => at - now < 30 * 60 * 1000,
-    };
-    if expiring {
-        if let Some(refreshed) = exchange_token(info).await {
-            token = refreshed;
+    // 先用磁盘上的令牌尝试，避免在客户端运行时无谓地消耗刷新令牌。
+    let mut result = operation(info.auth.token.clone()).await?;
+    if !result.0 {
+        return Ok(result.1);
+    }
+
+    // 客户端可能刚刷新过登录态，重新读取最新令牌后再试一次。
+    let fresh = load_storage(custom_path);
+    if let Some(fresh) = fresh.as_ref() {
+        if fresh.auth.token != info.auth.token {
+            result = operation(fresh.auth.token.clone()).await?;
+            if !result.0 {
+                return Ok(result.1);
+            }
         }
     }
-    let mut result = operation(token.clone()).await?;
-    if result.0 {
-        if let Some(refreshed) = exchange_token(info).await {
-            token = refreshed;
-            result = operation(token).await?;
+
+    // 仍然鉴权失败时，再使用最新的刷新令牌换取新令牌。
+    let source = fresh.as_ref().unwrap_or(info);
+    if let Some(refreshed) = exchange_token(source).await {
+        result = operation(refreshed).await?;
+        if !result.0 {
+            return Ok(result.1);
         }
     }
-    if result.0 {
-        return Err("AUTH_EXPIRED".to_string());
-    }
-    Ok(result.1)
+    Err("AUTH_EXPIRED".to_string())
 }
 
 fn code_is_ok(value: Option<&Value>) -> bool {
@@ -534,7 +555,7 @@ impl Adapter for TraeAdapter {
             .unwrap_or_else(|| "https://api.trae.cn".to_string());
         let url = format!("{host}/trae/api/v2/ug/checkin_credits/status");
 
-        let outcome = with_token(&info, |token| {
+        let outcome = with_token(&info, ctx.custom_path.as_deref(), |token| {
             let headers = build_headers(&info, &token);
             let url = url.clone();
             async move {
@@ -633,7 +654,7 @@ impl Adapter for TraeAdapter {
         let status_url = format!("{host}/trae/api/v2/ug/checkin_credits/status");
         let claim_url = format!("{host}/trae/api/v2/ug/checkin_credits/claim");
 
-        let result = with_token(&info, |token| {
+        let result = with_token(&info, ctx.custom_path.as_deref(), |token| {
             let headers = build_headers(&info, &token);
             let status_url = status_url.clone();
             let claim_url = claim_url.clone();
