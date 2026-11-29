@@ -200,6 +200,7 @@ export interface AutoCreditApi {
   onPopupDismiss(callback: () => void): () => void
   onPopupPhase?(callback: (payload: PopupPhasePayload) => void): () => void
   popupCancel(): void
+  answerDoubaoRestart?(accept: boolean): void
   openExternal(url: string): Promise<void>
   openPath(path: string): Promise<void>
   windowMinimize(): void

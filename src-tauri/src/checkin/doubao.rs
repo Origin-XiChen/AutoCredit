@@ -375,7 +375,7 @@ impl Adapter for DoubaoAdapter {
             return DetectResult {
                 ok: true,
                 message: if running {
-                    "豆包正在运行，签到时将重启客户端以连接调试端口".into()
+                    "豆包正在运行，签到时需要确认后才能重启客户端".into()
                 } else {
                     "已找到豆包客户端，签到时会自动启动".into()
                 },
@@ -421,7 +421,7 @@ impl Adapter for DoubaoAdapter {
                 checked_in: false,
                 status: RunStatus::Idle,
                 message: if running {
-                    "豆包正在运行，签到时将重启客户端以连接调试端口".into()
+                    "豆包正在运行，签到时需要确认后才能重启客户端".into()
                 } else {
                     "豆包客户端未运行，签到时会自动启动".into()
                 },
@@ -675,6 +675,17 @@ async fn ensure_debug_port(ctx: &AdapterContext, allow_restart: bool) -> Result<
     } else {
         Err("未能连接豆包调试端口，请稍后重试".into())
     }
+}
+
+/// 客户端正在运行但未开放调试端口，签到前需要用户确认是否重启。
+pub async fn restart_needed(ctx: &AdapterContext) -> bool {
+    if !ctx.developer_mode || find_executable(ctx).is_none() {
+        return false;
+    }
+    if fetch_targets(800).await.is_some() {
+        return false;
+    }
+    doubao_running().await
 }
 
 #[cfg(windows)]

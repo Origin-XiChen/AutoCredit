@@ -205,7 +205,7 @@ async fn settle(app: AppHandle, outcome: PopupOutcome) {
     }
 }
 
-fn position(window: &tauri::WebviewWindow) {
+pub(crate) fn position(window: &tauri::WebviewWindow) {
     let scale = window.scale_factor().unwrap_or(1.0);
     let size = window.outer_size().unwrap_or(tauri::PhysicalSize::new(372, 140));
     let (right, bottom) = work_area().unwrap_or_else(|| {

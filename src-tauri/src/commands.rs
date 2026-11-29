@@ -391,6 +391,12 @@ pub fn popup_data(app: AppHandle) -> Option<PopupData> {
 }
 
 #[tauri::command]
+pub fn doubao_restart_answer(app: AppHandle, accept: bool) {
+    let state = app.state::<AppState>();
+    state.prompt.answer(accept);
+}
+
+#[tauri::command]
 pub fn popup_cancel(app: AppHandle) {
     app.state::<AppState>().popup.cancel();
 }

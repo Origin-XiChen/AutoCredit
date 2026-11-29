@@ -20,7 +20,8 @@ export default defineConfig({
     rollupOptions: {
       input: {
         index: resolve('src/renderer/index.html'),
-        popup: resolve('src/renderer/popup.html')
+        popup: resolve('src/renderer/popup.html'),
+        prompt: resolve('src/renderer/prompt.html')
       }
     }
   }

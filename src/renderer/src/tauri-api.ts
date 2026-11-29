@@ -58,6 +58,7 @@ export function installTauriApi(): void {
     onPopupDismiss: (callback) => subscribe<void>('popup:dismiss', () => callback()),
     onPopupPhase: (callback) => subscribe<PopupPhasePayload>('popup:phase', callback),
     popupCancel: () => invoke('popup_cancel'),
+    answerDoubaoRestart: (accept: boolean) => invoke('doubao_restart_answer', { accept }),
     openExternal: (url: string) => invoke('open_external', { url }),
     openPath: (path: string) => invoke('open_path', { path }),
     windowMinimize: () => invoke('window_minimize'),

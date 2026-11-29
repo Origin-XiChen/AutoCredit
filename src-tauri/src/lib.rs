@@ -5,6 +5,7 @@ mod logger;
 mod models;
 mod network;
 mod popup;
+mod prompt;
 mod scheduler;
 mod state;
 mod store;
@@ -131,6 +132,7 @@ pub fn run() {
             commands::logs_export,
             commands::popup_data,
             commands::popup_cancel,
+            commands::doubao_restart_answer,
             commands::open_external,
             commands::open_path,
             commands::window_minimize,

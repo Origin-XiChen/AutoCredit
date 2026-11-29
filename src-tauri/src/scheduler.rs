@@ -125,6 +125,24 @@ pub async fn tick(app: &AppHandle) {
 
     let mut results = Vec::new();
     for id in ready {
+        if id == AppId::Doubao
+            && checkin::doubao::restart_needed(&context_for(app, id)).await
+            && !crate::prompt::ask_doubao_restart(app).await
+        {
+            let outcome = Outcome {
+                status: RunStatus::Unavailable,
+                message: "豆包正在使用中，已跳过重启以避免丢失未保存内容".into(),
+                credits: None,
+            };
+            apply_outcome(app, id, outcome.clone(), 0);
+            results.push(PopupResultItem {
+                id,
+                name: app_meta(id).name.to_string(),
+                status: outcome.status,
+                credits: outcome.credits,
+            });
+            continue;
+        }
         let outcome = execute(app, id).await;
         results.push(PopupResultItem {
             id,
@@ -211,6 +229,18 @@ pub async fn run_now(app: &AppHandle, ids: Option<Vec<AppId>>) {
                 format!("{}：{}", app_meta(id).name, readiness.message),
                 Some(id),
             );
+            continue;
+        }
+        if id == AppId::Doubao
+            && checkin::doubao::restart_needed(&context_for(app, id)).await
+            && !crate::prompt::ask_doubao_restart(app).await
+        {
+            let outcome = Outcome {
+                status: RunStatus::Unavailable,
+                message: "豆包正在使用中，已跳过重启以避免丢失未保存内容".into(),
+                credits: None,
+            };
+            apply_outcome(app, id, outcome, 0);
             continue;
         }
         execute(app, id).await;
