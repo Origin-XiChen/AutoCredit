@@ -20,6 +20,8 @@ export interface AppConfig {
   enabled: boolean
   useCustomTime: boolean
   time: string
+  /** 开机启动后立即签到一次，忽略设定时间。 */
+  bootCheckin: boolean
   /** 自定义登录态 / 数据路径，留空时自动检测。 */
   customPath?: string
   /** 自定义客户端可执行文件或安装目录，留空时自动检测。 */

@@ -35,6 +35,19 @@ pub fn start(app: AppHandle) {
         if let Ok(mut guard) = locked {
             *guard = overdue;
         }
+        let immediate = visible_app_ids(&config.settings)
+            .into_iter()
+            .filter(|id| {
+                let Some(app_config) = config.apps.get(id) else {
+                    return false;
+                };
+                app_config.enabled && app_config.boot_checkin && !done_today(&config, *id)
+            })
+            .collect::<Vec<_>>();
+        let locked_immediate = state.boot_immediate.lock();
+        if let Ok(mut guard) = locked_immediate {
+            *guard = Some((local_date_key(), immediate));
+        }
     }
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(3)).await;
@@ -622,6 +635,19 @@ fn due_apps(app: &AppHandle) -> Vec<AppId> {
             .map(|ids| ids.clone())
             .unwrap_or_default()
     };
+    let boot_immediate = {
+        let state = app.state::<AppState>();
+        let today = local_date_key();
+        let locked = state.boot_immediate.lock();
+        match locked {
+            Ok(guard) => guard
+                .clone()
+                .filter(|(date, _)| *date == today)
+                .map(|(_, ids)| ids)
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        }
+    };
     visible_app_ids(&config.settings)
         .into_iter()
         .filter(|id| {
@@ -633,6 +659,14 @@ fn due_apps(app: &AppHandle) -> Vec<AppId> {
             }
             if done_today(&config, *id) {
                 return false;
+            }
+            let attempted_today = config
+                .runtime
+                .get(id)
+                .map(|runtime| runtime.last_attempt_date.as_deref() == Some(date_key(*id).as_str()))
+                .unwrap_or(false);
+            if boot_immediate.contains(id) && !attempted_today {
+                return true;
             }
             if !is_time_reached(&schedule_time(&config, *id)) {
                 return false;

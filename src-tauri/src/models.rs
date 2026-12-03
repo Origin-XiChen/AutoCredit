@@ -83,6 +83,8 @@ pub struct AppConfig {
     pub enabled: bool,
     pub use_custom_time: bool,
     pub time: String,
+    /// 开机启动后立即签到一次，忽略设定时间。
+    pub boot_checkin: bool,
     pub custom_path: Option<String>,
     pub custom_exe_path: Option<String>,
 }
@@ -93,6 +95,7 @@ impl Default for AppConfig {
             enabled: true,
             use_custom_time: false,
             time: "10:10".into(),
+            boot_checkin: false,
             custom_path: None,
             custom_exe_path: None,
         }

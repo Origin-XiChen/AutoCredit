@@ -76,11 +76,11 @@ export const DEFAULT_CONFIG: Omit<ConfigFile, 'machineId' | 'createdAt'> = {
   version: 1,
   settings: DEFAULT_SETTINGS,
   apps: {
-    trae: { enabled: true, useCustomTime: false, time: '10:10' },
-    qoder: { enabled: true, useCustomTime: false, time: '10:10' },
-    'qoder-cn': { enabled: true, useCustomTime: false, time: '10:10' },
-    workbuddy: { enabled: true, useCustomTime: false, time: '10:10' },
-    doubao: { enabled: false, useCustomTime: false, time: '10:10' },
+    trae: { enabled: true, useCustomTime: false, time: '10:10', bootCheckin: false },
+    qoder: { enabled: true, useCustomTime: false, time: '10:10', bootCheckin: false },
+    'qoder-cn': { enabled: true, useCustomTime: false, time: '10:10', bootCheckin: false },
+    workbuddy: { enabled: true, useCustomTime: false, time: '10:10', bootCheckin: false },
+    doubao: { enabled: false, useCustomTime: false, time: '10:10', bootCheckin: false },
   },
   runtime: {
     trae: { status: 'idle', message: '等待签到', attempts: 0 },

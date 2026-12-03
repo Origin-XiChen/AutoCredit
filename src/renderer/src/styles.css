@@ -1398,6 +1398,15 @@ a {
   color: var(--text-3);
 }
 
+.boot-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
 .time-input {
   height: 30px;
   padding: 0 8px;
