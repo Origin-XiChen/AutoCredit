@@ -648,6 +648,19 @@ fn due_apps(app: &AppHandle) -> Vec<AppId> {
             Err(_) => Vec::new(),
         }
     };
+    // 开机立即签到需要联网：等待网络检测完成且在线后再触发，断网时不消耗这次机会。
+    let network_ready = {
+        let state = app.state::<AppState>();
+        let online = state
+            .network_online
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let checked = state
+            .network_checked_at
+            .lock()
+            .map(|value| value.is_some())
+            .unwrap_or(false);
+        online && checked
+    };
     visible_app_ids(&config.settings)
         .into_iter()
         .filter(|id| {
@@ -666,7 +679,7 @@ fn due_apps(app: &AppHandle) -> Vec<AppId> {
                 .map(|runtime| runtime.last_attempt_date.as_deref() == Some(date_key(*id).as_str()))
                 .unwrap_or(false);
             if boot_immediate.contains(id) && !attempted_today {
-                return true;
+                return network_ready;
             }
             if !is_time_reached(&schedule_time(&config, *id)) {
                 return false;

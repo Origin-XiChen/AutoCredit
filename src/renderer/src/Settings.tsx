@@ -497,7 +497,7 @@ export default function SettingsPage({
 
           <Section
             title="独立签到时间"
-            description="为每个程序单独设定签到时间；勾选「开机后立即签到」的程序会在开机后忽略设定时间签到一次。"
+            description="为每个程序单独设定签到时间；勾选「开机联网后立即签到」的程序会在联网后忽略设定时间签到一次。"
           >
             {appIds.map((id) => {
               const app = state.apps[id]
@@ -515,9 +515,9 @@ export default function SettingsPage({
                       <Switch
                         checked={app.bootCheckin}
                         onChange={(bootCheckin) => onUpdateApp(id, { bootCheckin })}
-                        label={`${meta.name} 开机启动后立即签到`}
+                        label={`${meta.name} 开机联网后立即签到`}
                       />
-                      <span>开机启动后立即签到</span>
+                      <span>开机联网后立即签到</span>
                     </div>
                   </div>
                   <Switch
