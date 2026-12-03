@@ -71,11 +71,20 @@ pub async fn ask_doubao_restart(app: &AppHandle) -> bool {
         return false;
     };
     crate::popup::position(&window);
+    if let Some(popup) = app.get_webview_window("popup") {
+        if let (Ok(popup_pos), Ok(size)) = (popup.outer_position(), window.outer_size()) {
+            let _ = window.set_position(tauri::PhysicalPosition::new(
+                popup_pos.x,
+                (popup_pos.y - size.height as i32 - 10).max(0),
+            ));
+        }
+    }
     let _ = window.show();
+    let _ = window.set_focus();
 
     let accepted = tokio::select! {
         answer = rx => answer.unwrap_or(false),
-        _ = tokio::time::sleep(Duration::from_secs(22)) => false,
+        _ = tokio::time::sleep(Duration::from_secs(32)) => false,
     };
     state.prompt.clear();
     let _ = app.emit_to("doubao-prompt", "prompt:dismiss", ());

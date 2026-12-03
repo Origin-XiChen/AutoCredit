@@ -16,6 +16,26 @@ const RETRY: Duration = Duration::from_secs(10 * 60);
 const MAX_ATTEMPTS: u32 = 3;
 
 pub fn start(app: AppHandle) {
+    {
+        let state = app.state::<AppState>();
+        let config = state.config_snapshot();
+        let overdue = visible_app_ids(&config.settings)
+            .into_iter()
+            .filter(|id| {
+                let Some(app_config) = config.apps.get(id) else {
+                    return false;
+                };
+                if !app_config.enabled || done_today(&config, *id) || settled_today(&config, *id) {
+                    return false;
+                }
+                is_time_reached(&schedule_time(&config, *id))
+            })
+            .collect::<Vec<_>>();
+        let locked = state.boot_overdue.lock();
+        if let Ok(mut guard) = locked {
+            *guard = overdue;
+        }
+    }
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(3)).await;
         probe_all(&app, None).await;
@@ -125,23 +145,23 @@ pub async fn tick(app: &AppHandle) {
 
     let mut results = Vec::new();
     for id in ready {
-        if id == AppId::Doubao
-            && checkin::doubao::restart_needed(&context_for(app, id)).await
-            && !crate::prompt::ask_doubao_restart(app).await
-        {
-            let outcome = Outcome {
-                status: RunStatus::Unavailable,
-                message: "豆包正在使用中，已跳过重启以避免丢失未保存内容".into(),
-                credits: None,
-            };
-            apply_outcome(app, id, outcome.clone(), 0);
-            results.push(PopupResultItem {
-                id,
-                name: app_meta(id).name.to_string(),
-                status: outcome.status,
-                credits: outcome.credits,
-            });
-            continue;
+        if id == AppId::Doubao && checkin::doubao::restart_needed(&context_for(app, id)).await {
+            if !crate::prompt::ask_doubao_restart(app).await {
+                let outcome = Outcome {
+                    status: RunStatus::Unavailable,
+                    message: "豆包正在使用中，已跳过重启以避免丢失未保存内容".into(),
+                    credits: None,
+                };
+                apply_outcome(app, id, outcome.clone(), 0);
+                results.push(PopupResultItem {
+                    id,
+                    name: app_meta(id).name.to_string(),
+                    status: outcome.status,
+                    credits: outcome.credits,
+                });
+                continue;
+            }
+            state.logger.info("已确认重启豆包，开始签到");
         }
         let outcome = execute(app, id).await;
         results.push(PopupResultItem {
@@ -231,17 +251,17 @@ pub async fn run_now(app: &AppHandle, ids: Option<Vec<AppId>>) {
             );
             continue;
         }
-        if id == AppId::Doubao
-            && checkin::doubao::restart_needed(&context_for(app, id)).await
-            && !crate::prompt::ask_doubao_restart(app).await
-        {
-            let outcome = Outcome {
-                status: RunStatus::Unavailable,
-                message: "豆包正在使用中，已跳过重启以避免丢失未保存内容".into(),
-                credits: None,
-            };
-            apply_outcome(app, id, outcome, 0);
-            continue;
+        if id == AppId::Doubao && checkin::doubao::restart_needed(&context_for(app, id)).await {
+            if !crate::prompt::ask_doubao_restart(app).await {
+                let outcome = Outcome {
+                    status: RunStatus::Unavailable,
+                    message: "豆包正在使用中，已跳过重启以避免丢失未保存内容".into(),
+                    credits: None,
+                };
+                apply_outcome(app, id, outcome, 0);
+                continue;
+            }
+            state.logger.info("已确认重启豆包，开始签到");
         }
         execute(app, id).await;
     }
@@ -593,6 +613,15 @@ fn due_apps(app: &AppHandle) -> Vec<AppId> {
     if !config.settings.master_enabled {
         return Vec::new();
     }
+    let boot_overdue = if config.settings.boot_checkin {
+        Vec::new()
+    } else {
+        app.state::<AppState>()
+            .boot_overdue
+            .lock()
+            .map(|ids| ids.clone())
+            .unwrap_or_default()
+    };
     visible_app_ids(&config.settings)
         .into_iter()
         .filter(|id| {
@@ -606,6 +635,9 @@ fn due_apps(app: &AppHandle) -> Vec<AppId> {
                 return false;
             }
             if !is_time_reached(&schedule_time(&config, *id)) {
+                return false;
+            }
+            if boot_overdue.contains(id) {
                 return false;
             }
             !settled_today(&config, *id)

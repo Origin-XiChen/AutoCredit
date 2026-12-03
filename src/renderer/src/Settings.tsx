@@ -479,6 +479,16 @@ export default function SettingsPage({
                 }}
               />
             </Row>
+            <Row
+              title="开机联网后自动补签"
+              description="开机或网络恢复后，如果已过今日签到时间，将立即补签；关闭后只在设定时间触发。"
+            >
+              <Switch
+                checked={settings.bootCheckin}
+                onChange={(bootCheckin) => onUpdateSettings({ bootCheckin })}
+                label="开机联网后自动补签"
+              />
+            </Row>
             <div className="inline-note">
               <IconClockInline />
               <span>Qoder 系列每日 10:00 刷新：10:00 前的签到属于前一天，程序会自动按这个边界判断，不会误判为当天已完成。</span>

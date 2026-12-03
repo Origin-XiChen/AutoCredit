@@ -49,6 +49,8 @@ export interface GlobalSettings {
   closeToTray: boolean
   /** 签到前是否显示右下角倒计时提醒窗口。 */
   showCheckinPopup: boolean
+  /** 开机或网络恢复后，若已过签到时间则自动补签。 */
+  bootCheckin: boolean
   theme: ThemeMode
   logRetentionDays: number
   developerMode: boolean

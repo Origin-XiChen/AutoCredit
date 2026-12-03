@@ -22,7 +22,7 @@ use crate::models::{DetectResult, LocateResult, RunStatus};
 const DEBUG_PORT: u16 = 9222;
 const STATUS_PATH: &str = "/alice/ug/campaign/v3/detail/";
 const CHECKIN_PATH: &str = "/alice/ug/campaign/landing/checkin";
-const LAUNCH_TIMEOUT: u64 = 30_000;
+const LAUNCH_TIMEOUT: u64 = 45_000;
 
 const PAGE_STATE_EXPR: &str = r#"(() => {
   const nodes = [...document.querySelectorAll('button,div,span,a,p')]
@@ -476,7 +476,7 @@ impl Adapter for DoubaoAdapter {
             };
         }
 
-        let Some(session) = open_page(None).await else {
+        let Some(session) = open_page_with_retry(20_000).await else {
             return Outcome {
                 status: RunStatus::Failed,
                 message: "未能连接豆包页面，请稍后重试".into(),
@@ -611,6 +611,19 @@ async fn open_page(targets: Option<Vec<CdpTarget>>) -> Option<CdpSession> {
     CdpSession::connect(&url, 8000).await.ok()
 }
 
+async fn open_page_with_retry(timeout_ms: u64) -> Option<CdpSession> {
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    loop {
+        if let Some(session) = open_page(None).await {
+            return Some(session);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(900)).await;
+    }
+}
+
 async fn fetch_targets(timeout_ms: u64) -> Option<Vec<CdpTarget>> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_millis(timeout_ms))
@@ -640,7 +653,7 @@ async fn ensure_debug_port(ctx: &AdapterContext, allow_restart: bool) -> Result<
     // 豆包已在运行但没有调试端口时，先尝试正常关闭再由本程序带调试端口启动。
     if allow_restart && doubao_running().await {
         close_doubao_gracefully().await;
-        let deadline = Instant::now() + Duration::from_millis(6000);
+        let deadline = Instant::now() + Duration::from_millis(10_000);
         while Instant::now() < deadline {
             if !doubao_running().await {
                 break;
@@ -648,7 +661,7 @@ async fn ensure_debug_port(ctx: &AdapterContext, allow_restart: bool) -> Result<
             tokio::time::sleep(Duration::from_millis(400)).await;
         }
         if doubao_running().await {
-            return Err("豆包正在使用中，未能关闭以开启调试端口，已跳过本次签到".into());
+            return Err("豆包正在使用中，未能完全退出，已跳过本次签到".into());
         }
     }
 
@@ -731,6 +744,21 @@ async fn close_doubao_gracefully() {
         .stderr(Stdio::null())
         .status()
         .await;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if !doubao_running().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    // 用户已确认重启，正常关闭无效时强制结束客户端进程树。
+    let _ = hidden_command("taskkill")
+        .args(["/IM", "Doubao.exe", "/T", "/F"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
 }
 
 #[cfg(not(windows))]
@@ -746,6 +774,8 @@ fn custom_executable_candidates(ctx: &AdapterContext) -> Vec<PathBuf> {
     }
     let base = PathBuf::from(value);
     unique_paths([
+        base.join("Application").join("app").join("Doubao.exe"),
+        base.join("Doubao").join("Application").join("app").join("Doubao.exe"),
         base.join("Doubao.exe"),
         base.join("Application").join("Doubao.exe"),
         base.join("Doubao").join("Application").join("Doubao.exe"),
@@ -765,6 +795,17 @@ fn find_executable(ctx: &AdapterContext) -> Option<PathBuf> {
         PathBuf::from(&local)
             .join("Doubao")
             .join("Application")
+            .join("app")
+            .join("Doubao.exe"),
+        PathBuf::from(&local)
+            .join("Doubao")
+            .join("Application")
+            .join("Doubao.exe"),
+        PathBuf::from(&local)
+            .join("Programs")
+            .join("Doubao")
+            .join("Application")
+            .join("app")
             .join("Doubao.exe"),
         PathBuf::from(&local)
             .join("Programs")
@@ -774,6 +815,16 @@ fn find_executable(ctx: &AdapterContext) -> Option<PathBuf> {
         PathBuf::from(&program_files)
             .join("Doubao")
             .join("Application")
+            .join("app")
+            .join("Doubao.exe"),
+        PathBuf::from(&program_files)
+            .join("Doubao")
+            .join("Application")
+            .join("Doubao.exe"),
+        PathBuf::from(&program_files_x86)
+            .join("Doubao")
+            .join("Application")
+            .join("app")
             .join("Doubao.exe"),
         PathBuf::from(&program_files_x86)
             .join("Doubao")
@@ -793,8 +844,10 @@ fn find_executable(ctx: &AdapterContext) -> Option<PathBuf> {
     ]) {
         for dir in matching_directories(&root, |name| name.to_lowercase().contains("doubao")) {
             for exe in [
+                dir.join("Application").join("app").join("Doubao.exe"),
                 dir.join("Application").join("Doubao.exe"),
                 dir.join("Doubao.exe"),
+                dir.join("Doubao").join("Application").join("app").join("Doubao.exe"),
                 dir.join("Doubao").join("Application").join("Doubao.exe"),
             ] {
                 if exe.exists() {
@@ -807,6 +860,7 @@ fn find_executable(ctx: &AdapterContext) -> Option<PathBuf> {
             for entry in entries.flatten() {
                 let base = entry.path();
                 for exe in [
+                    base.join("Application").join("app").join("Doubao.exe"),
                     base.join("Application").join("Doubao.exe"),
                     base.join("Doubao.exe"),
                 ] {

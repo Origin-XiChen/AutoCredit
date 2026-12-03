@@ -5,7 +5,7 @@ import './prompt.css'
 
 installTauriApi()
 
-const TIMEOUT_SECONDS = 20
+const TIMEOUT_SECONDS = 30
 
 function PromptApp() {
   const [seconds, setSeconds] = useState(TIMEOUT_SECONDS)
