@@ -23,7 +23,7 @@
 | 项目 | 值 |
 | --- | --- |
 | 名称 | AutoCredit |
-| 当前版本 | **1.2.13**（Tauri 2 正式版）；Electron 1.1.5 为上一代实现，配置与密钥双向兼容 |
+| 当前版本 | **1.2.14**（Tauri 2 正式版）；Electron 1.1.5 为上一代实现，配置与密钥双向兼容 |
 | 平台 | Windows 10 / 11 桌面应用 |
 | 技术栈 | Tauri 2 + Rust + React 19 + TypeScript + tauri-plugin-updater；Electron 45 + electron-vite 代码保留在 `src/main` 供历史/桥接使用 |
 | 仓库 | https://github.com/Origin-XiChen/AutoCredit |
@@ -251,6 +251,7 @@ scripts/installer.mjs           引导器 prepare / dev / build 编排
 | 1.2.11 | 更新窗口展示全部镜像测速结果并支持点击任一镜像下载；公告改为拉取 GitHub Release 并渲染 Markdown；镜像区改为上滑抽屉且弹窗高度固定，内容加载时不再跳变；更新检查失败时自动回退镜像获取 `latest.json` |
 | 1.2.12 | 修复开机签到开关不生效：`bootCheckin` 未进入设置补丁导致前后端状态回滚；新增公共「开机联网后立即签到」，对所有已启用程序生效；每程序立即签到仅在开启独立签到时间后可用 |
 | 1.2.13 | 修复 Trae CN 签到提示「当前参与用户太多」：改用 `aha/TinyStorage` 中解密出的真实设备号，并让签到请求携带 `req_source` 与客户端一致 |
+| 1.2.14 | 镜像测速改为与真实下载一致的普通 GET，放宽测速与下载超时，新增 gh-proxy.org 并并行检查镜像；测速未通过的镜像仍可手动尝试 |
 
 ---
 

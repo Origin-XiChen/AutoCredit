@@ -475,6 +475,11 @@ const MIRRORS: &[MirrorDef] = &[
         prefix: Some("https://gh-proxy.com/"),
     },
     MirrorDef {
+        id: "ghproxyorg",
+        label: "gh-proxy.org",
+        prefix: Some("https://gh-proxy.org/"),
+    },
+    MirrorDef {
         id: "moeyy",
         label: "github.moeyy.xyz",
         prefix: Some("https://github.moeyy.xyz/"),
@@ -516,7 +521,25 @@ fn update_failure(app: &AppHandle, version: &str, notes: &Option<String>, messag
     message
 }
 
-/// 优先直连 GitHub，失败时通过镜像代理检查 latest.json。
+async fn check_mirror_update(
+    app: &AppHandle,
+    prefix: &str,
+) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    let endpoint = format!(
+        "{prefix}https://github.com/Origin-XiChen/AutoCredit/releases/latest/download/latest.json"
+    );
+    let url = tauri::Url::parse(&endpoint).map_err(|error| error.to_string())?;
+    let updater = app
+        .updater_builder()
+        .endpoints(vec![url])
+        .map_err(|error| error.to_string())?
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|error| error.to_string())?;
+    updater.check().await.map_err(|error| error.to_string())
+}
+
+/// 优先直连 GitHub，失败时并行尝试镜像，取最先成功的结果。
 async fn check_for_update(
     app: &AppHandle,
 ) -> Result<Option<tauri_plugin_updater::Update>, String> {
@@ -527,36 +550,28 @@ async fn check_for_update(
         .map_err(|error| format!("更新器不可用：{error}"))?
         .check()
         .await;
-    let mut last_error = match default_check {
+    let last_error = match default_check {
         Ok(result) => return Ok(result),
         Err(error) => error.to_string(),
     };
 
-    for prefix in [
+    let prefixes = [
         "https://ghproxy.net/",
         "https://ghfast.top/",
         "https://gh-proxy.com/",
         "https://ghproxy.cc/",
+        "https://gh-proxy.org/",
         "https://github.moeyy.xyz/",
-    ] {
-        let endpoint = format!(
-            "{prefix}https://github.com/Origin-XiChen/AutoCredit/releases/latest/download/latest.json"
-        );
-        let Ok(url) = tauri::Url::parse(&endpoint) else {
-            continue;
-        };
-        let Ok(builder) = app.updater_builder().endpoints(vec![url]) else {
-            continue;
-        };
-        match builder.timeout(Duration::from_secs(6)).build() {
-            Ok(updater) => match updater.check().await {
-                Ok(result) => return Ok(result),
-                Err(error) => last_error = error.to_string(),
-            },
-            Err(error) => last_error = error.to_string(),
-        }
+    ];
+    let futures = prefixes.iter().map(|prefix| {
+        let app = app.clone();
+        let prefix = (*prefix).to_string();
+        Box::pin(async move { check_mirror_update(&app, &prefix).await })
+    });
+    match futures_util::future::select_ok(futures).await {
+        Ok((result, _)) => Ok(result),
+        Err(_) => Err(last_error),
     }
-    Err(last_error)
 }
 
 #[tauri::command]
@@ -606,11 +621,14 @@ pub async fn update_mirrors(app: AppHandle) -> Result<Vec<UpdateMirror>, String>
     };
     let client = reqwest::Client::builder()
         .user_agent("AutoCredit")
-        .timeout(Duration::from_secs(8))
+        .connect_timeout(Duration::from_secs(8))
+        .read_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(20))
+        .no_gzip()
         .build()
         .map_err(|error| format!("镜像测速失败：{error}"))?;
 
-    let results = futures_util::future::join_all(MIRRORS.iter().map(|mirror| {
+    let mut results = futures_util::future::join_all(MIRRORS.iter().map(|mirror| {
         let client = client.clone();
         let base = base.clone();
         async move {
@@ -619,15 +637,16 @@ pub async fn update_mirrors(app: AppHandle) -> Result<Vec<UpdateMirror>, String>
             let mut latency_ms = 0u64;
             let mut speed_kbps = 0.0;
             let mut error = None;
+            // 与真实下载保持一致，不带 Range；只读取前 128 KB 用于估算速度。
             match client
                 .get(&url)
-                .header(reqwest::header::RANGE, "bytes=0-262143")
+                .header(reqwest::header::ACCEPT_ENCODING, "identity")
                 .send()
                 .await
             {
                 Ok(response) => {
                     let status = response.status();
-                    if !status.is_success() && status.as_u16() != 206 {
+                    if !status.is_success() {
                         error = Some(format!("HTTP {}", status.as_u16()));
                     } else {
                         let content_type = response
@@ -643,11 +662,9 @@ pub async fn update_mirrors(app: AppHandle) -> Result<Vec<UpdateMirror>, String>
                             .and_then(|value| value.parse::<u64>().ok());
                         if content_type.starts_with("text/html") {
                             error = Some("镜像返回网页而不是安装包".to_string());
-                        } else if status.as_u16() == 200 {
-                            if let Some(total) = content_length {
-                                if total > 0 && total < 1_000_000 {
-                                    error = Some("镜像文件大小异常".to_string());
-                                }
+                        } else if let Some(total) = content_length {
+                            if total > 0 && total < 1_000_000 {
+                                error = Some("镜像文件大小异常".to_string());
                             }
                         }
                         let mut stream = response.bytes_stream();
@@ -659,7 +676,7 @@ pub async fn update_mirrors(app: AppHandle) -> Result<Vec<UpdateMirror>, String>
                                         latency_ms = start.elapsed().as_millis() as u64;
                                     }
                                     received += chunk.len();
-                                    if received >= 262_144 {
+                                    if received >= 131_072 {
                                         break;
                                     }
                                 }
@@ -693,6 +710,14 @@ pub async fn update_mirrors(app: AppHandle) -> Result<Vec<UpdateMirror>, String>
         }
     }))
     .await;
+    // 可用镜像优先展示，其次按测速从高到低排列。
+    results.sort_by(|a, b| {
+        b.ok.cmp(&a.ok).then_with(|| {
+            b.speed_kbps
+                .partial_cmp(&a.speed_kbps)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+    });
     Ok(results)
 }
 
@@ -726,11 +751,15 @@ pub async fn update_download(app: AppHandle, mirror_id: String) -> Result<(), St
 
     let client = reqwest::Client::builder()
         .user_agent("AutoCredit")
-        .timeout(Duration::from_secs(300))
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(60))
+        .timeout(Duration::from_secs(1_800))
+        .no_gzip()
         .build()
         .map_err(|error| update_failure(&app, &version, &notes, format!("下载失败：{error}")))?;
     let response = client
         .get(&url)
+        .header(reqwest::header::ACCEPT_ENCODING, "identity")
         .send()
         .await
         .map_err(|error| update_failure(&app, &version, &notes, format!("下载失败：{error}")))?;

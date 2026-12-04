@@ -193,7 +193,7 @@ export default function App() {
 
   const downloadFromMirror = (mirror: UpdateMirror): void => {
     const download = window.autoCredit.downloadUpdate
-    if (!download || !mirror.ok) return
+    if (!download) return
     void download(mirror.id).catch((error) => {
       notify(error instanceof Error ? error.message : '下载失败', 'error')
     })
@@ -216,7 +216,7 @@ export default function App() {
           ? updateNotice.message
           : mirrorsBusy
             ? '正在测试所有镜像的速度…'
-            : '选择下方镜像开始下载。'
+            : '选择下方镜像开始下载；测速未通过的源也可以尝试。'
 
   const toggleMaster = async (next: boolean): Promise<void> => {
     setMasterBusy(true)
@@ -516,16 +516,16 @@ export default function App() {
                       key={mirror.id}
                       type="button"
                       className="mirror-row"
-                      disabled={!mirror.ok || updateNotice.phase === 'downloading'}
+                      disabled={updateNotice.phase === 'downloading'}
                       onClick={() => downloadFromMirror(mirror)}
                     >
                       <span className="mirror-name">{mirror.label}</span>
                       <span className={`mirror-speed ${mirror.ok ? 'ok' : 'bad'}`}>
                         {mirror.ok
                           ? `${Math.round(mirror.speedKbps)} KB/s · ${mirror.latencyMs} ms`
-                          : mirror.error ?? '不可用'}
+                          : mirror.error ?? '测速未通过'}
                       </span>
-                      <span className="mirror-action">{mirror.ok ? '下载' : '不可用'}</span>
+                      <span className="mirror-action">{mirror.ok ? '下载' : '仍可尝试'}</span>
                     </button>
                   ))
                 ) : (
