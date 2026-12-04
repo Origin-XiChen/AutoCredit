@@ -154,7 +154,7 @@ fn decode_base64(value: &str) -> Option<Vec<u8>> {
     STANDARD.decode(padded).ok()
 }
 
-fn decrypt_auth_value(value: &str) -> Result<TraeAuth, String> {
+fn decrypt_payload(value: &str) -> Result<Value, String> {
     let buffer = decode_base64(value).ok_or_else(|| "未知的 Trae CN 登录态加密格式".to_string())?;
     if buffer.len() < 38 {
         return Err("未知的 Trae CN 登录态加密格式".into());
@@ -187,7 +187,45 @@ fn decrypt_auth_value(value: &str) -> Result<TraeAuth, String> {
     if stored != computed.as_slice() {
         return Err("Trae CN 登录态校验失败".into());
     }
-    serde_json::from_slice::<TraeAuth>(payload).map_err(|error| error.to_string())
+    serde_json::from_slice::<Value>(payload).map_err(|error| error.to_string())
+}
+
+fn decrypt_auth_value(value: &str) -> Result<TraeAuth, String> {
+    serde_json::from_value(decrypt_payload(value)?).map_err(|error| error.to_string())
+}
+
+/// 服务端只认 `aha/TinyStorage` 里的真实设备号；storage.json 里的 icube-dc 键不是它。
+fn parse_tiny_device(text: &str) -> Option<String> {
+    let storage: Value = serde_json::from_str(text).ok()?;
+    let raw = storage
+        .get("tiny_storage_data")?
+        .get("aha.device.device_id")?
+        .as_str()?;
+    let payload = if raw.trim_start().starts_with('{') {
+        serde_json::from_str::<Value>(raw).ok()?
+    } else {
+        decrypt_payload(raw).ok()?
+    };
+    payload
+        .get("device_id_str")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+fn read_tiny_device(storage_path: &Path) -> Option<String> {
+    let mut current = storage_path.parent();
+    for _ in 0..4 {
+        let dir = current?;
+        if let Ok(text) = fs::read_to_string(dir.join("aha").join("TinyStorage")) {
+            if let Some(device_id) = parse_tiny_device(&text) {
+                return Some(device_id);
+            }
+        }
+        current = dir.parent();
+    }
+    None
 }
 
 fn read_storage_info(path: &Path, custom: bool) -> Option<TraeStorageInfo> {
@@ -217,15 +255,17 @@ fn read_storage_once(path: &Path, custom: bool) -> Option<TraeStorageInfo> {
         return None;
     }
 
-    let mut device_id = None;
+    let mut device_id = read_tiny_device(path);
     let mut machine_id = None;
     let mut ide_version = None;
     if let Some(map) = storage.as_object() {
-        for key in map.keys() {
-            if let Some(rest) = key.strip_prefix("iCubeAuthInfo://icube-dc:") {
-                if !rest.is_empty() && rest.chars().all(|ch| ch.is_ascii_digit()) {
-                    device_id = Some(rest.to_string());
-                    break;
+        if device_id.is_none() {
+            for key in map.keys() {
+                if let Some(rest) = key.strip_prefix("iCubeAuthInfo://icube-dc:") {
+                    if !rest.is_empty() && rest.chars().all(|ch| ch.is_ascii_digit()) {
+                        device_id = Some(rest.to_string());
+                        break;
+                    }
                 }
             }
         }
@@ -462,6 +502,11 @@ fn checked_in_flag(value: Option<&Value>) -> bool {
         == Some(true)
 }
 
+/// 客户端签到接口固定携带 req_source，保持与客户端一致。
+fn checkin_body() -> Value {
+    serde_json::json!({ "req_source": 1 })
+}
+
 pub struct TraeAdapter;
 
 #[async_trait]
@@ -563,7 +608,7 @@ impl Adapter for TraeAdapter {
                     Method::POST,
                     &url,
                     &headers,
-                    Some(serde_json::json!({})),
+                    Some(checkin_body()),
                     15_000,
                 )
                 .await
@@ -663,7 +708,7 @@ impl Adapter for TraeAdapter {
                     Method::POST,
                     &status_url,
                     &headers,
-                    Some(serde_json::json!({})),
+                    Some(checkin_body()),
                     15_000,
                 )
                 .await
@@ -710,7 +755,7 @@ impl Adapter for TraeAdapter {
                     Method::POST,
                     &claim_url,
                     &headers,
-                    Some(serde_json::json!({})),
+                    Some(checkin_body()),
                     20_000,
                 )
                 .await
