@@ -203,6 +203,8 @@ struct GlobalSettingsPatch {
     start_minimized: Option<bool>,
     close_to_tray: Option<bool>,
     show_checkin_popup: Option<bool>,
+    boot_checkin: Option<bool>,
+    boot_immediate: Option<bool>,
     theme: Option<crate::models::ThemeMode>,
     log_retention_days: Option<u32>,
     developer_mode: Option<bool>,
@@ -231,6 +233,12 @@ impl GlobalSettingsPatch {
         if let Some(v) = self.show_checkin_popup {
             settings.show_checkin_popup = v;
         }
+        if let Some(v) = self.boot_checkin {
+            settings.boot_checkin = v;
+        }
+        if let Some(v) = self.boot_immediate {
+            settings.boot_immediate = v;
+        }
         if let Some(v) = self.theme {
             settings.theme = v;
         }
@@ -252,6 +260,7 @@ struct AppConfigPatch {
     enabled: Option<bool>,
     use_custom_time: Option<bool>,
     time: Option<String>,
+    boot_checkin: Option<bool>,
     custom_path: Option<String>,
     custom_exe_path: Option<String>,
 }
@@ -268,6 +277,13 @@ impl AppConfigPatch {
             if is_valid_time(&v) {
                 app.time = v;
             }
+        }
+        if let Some(v) = self.boot_checkin {
+            app.boot_checkin = v;
+        }
+        // 立即签到只在独立签到时间下生效，关闭独立时间时一并关闭。
+        if !app.use_custom_time {
+            app.boot_checkin = false;
         }
         if let Some(v) = self.custom_path {
             app.custom_path = Some(v.trim().to_string()).filter(|s| !s.is_empty());
@@ -359,10 +375,14 @@ fn load_config(path: &Path) -> ConfigFile {
         .unwrap_or_default();
 
     for id in APP_ORDER {
-        config.apps.entry(id).or_insert_with(|| AppConfig {
+        let app = config.apps.entry(id).or_insert_with(|| AppConfig {
             enabled: id != AppId::Doubao,
             ..Default::default()
         });
+        // 立即签到依赖独立签到时间，旧配置里的残留状态需要清理。
+        if !app.use_custom_time {
+            app.boot_checkin = false;
+        }
         config
             .runtime
             .entry(id)

@@ -400,6 +400,8 @@ function sanitizeSettings(input: unknown): Partial<GlobalSettings> {
   if (typeof raw.startMinimized === 'boolean') patch.startMinimized = raw.startMinimized
   if (typeof raw.closeToTray === 'boolean') patch.closeToTray = raw.closeToTray
   if (typeof raw.showCheckinPopup === 'boolean') patch.showCheckinPopup = raw.showCheckinPopup
+  if (typeof raw.bootCheckin === 'boolean') patch.bootCheckin = raw.bootCheckin
+  if (typeof raw.bootImmediate === 'boolean') patch.bootImmediate = raw.bootImmediate
   if (typeof raw.defaultTime === 'string' && isValidTime(raw.defaultTime)) {
     patch.defaultTime = raw.defaultTime
   }
@@ -421,6 +423,7 @@ function sanitizeAppPatch(input: unknown): Partial<AppConfig> {
   if (typeof raw.enabled === 'boolean') patch.enabled = raw.enabled
   if (typeof raw.useCustomTime === 'boolean') patch.useCustomTime = raw.useCustomTime
   if (typeof raw.time === 'string' && isValidTime(raw.time)) patch.time = raw.time
+  if (typeof raw.bootCheckin === 'boolean') patch.bootCheckin = raw.bootCheckin
   if (typeof raw.customPath === 'string') patch.customPath = raw.customPath.trim().slice(0, 500)
   if (typeof raw.customExePath === 'string') {
     patch.customExePath = raw.customExePath.trim().slice(0, 500)

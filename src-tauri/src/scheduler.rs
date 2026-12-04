@@ -41,7 +41,12 @@ pub fn start(app: AppHandle) {
                 let Some(app_config) = config.apps.get(id) else {
                     return false;
                 };
-                app_config.enabled && app_config.boot_checkin && !done_today(&config, *id)
+                if !app_config.enabled || done_today(&config, *id) {
+                    return false;
+                }
+                // 公共开关对所有已启用程序生效；独立开关仅在开启独立时间后生效。
+                config.settings.boot_immediate
+                    || (app_config.use_custom_time && app_config.boot_checkin)
             })
             .collect::<Vec<_>>();
         let locked_immediate = state.boot_immediate.lock();

@@ -489,6 +489,16 @@ export default function SettingsPage({
                 label="开机联网后自动补签"
               />
             </Row>
+            <Row
+              title="开机联网后立即签到"
+              description="所有已启用的程序在开机并联网后立即签到一次，忽略设定时间；断网时不消耗这次机会。"
+            >
+              <Switch
+                checked={settings.bootImmediate}
+                onChange={(bootImmediate) => onUpdateSettings({ bootImmediate })}
+                label="所有程序开机联网后立即签到"
+              />
+            </Row>
             <div className="inline-note">
               <IconClockInline />
               <span>Qoder 系列每日 10:00 刷新：10:00 前的签到属于前一天，程序会自动按这个边界判断，不会误判为当天已完成。</span>
@@ -497,7 +507,7 @@ export default function SettingsPage({
 
           <Section
             title="独立签到时间"
-            description="为每个程序单独设定签到时间；勾选「开机联网后立即签到」的程序会在联网后忽略设定时间签到一次。"
+            description="为每个程序单独设定签到时间；仅开启独立时间的程序可设置「开机联网后立即签到」，联网后忽略设定时间签到一次。"
           >
             {appIds.map((id) => {
               const app = state.apps[id]
@@ -514,6 +524,7 @@ export default function SettingsPage({
                     <div className="boot-check">
                       <Switch
                         checked={app.bootCheckin}
+                        disabled={!app.useCustomTime}
                         onChange={(bootCheckin) => onUpdateApp(id, { bootCheckin })}
                         label={`${meta.name} 开机联网后立即签到`}
                       />
@@ -522,7 +533,9 @@ export default function SettingsPage({
                   </div>
                   <Switch
                     checked={app.useCustomTime}
-                    onChange={(useCustomTime) => onUpdateApp(id, { useCustomTime })}
+                    onChange={(useCustomTime) =>
+                      onUpdateApp(id, useCustomTime ? { useCustomTime } : { useCustomTime, bootCheckin: false })
+                    }
                     label={`${meta.name} 使用独立签到时间`}
                   />
                   <input

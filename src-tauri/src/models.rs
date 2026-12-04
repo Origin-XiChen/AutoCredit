@@ -139,7 +139,10 @@ pub struct GlobalSettings {
     pub start_minimized: bool,
     pub close_to_tray: bool,
     pub show_checkin_popup: bool,
+    /// 开机或网络恢复后，若已过签到时间则自动补签。
     pub boot_checkin: bool,
+    /// 开机并联网后，所有已启用程序立即签到一次，忽略设定时间。
+    pub boot_immediate: bool,
     pub theme: ThemeMode,
     pub log_retention_days: u32,
     pub developer_mode: bool,
@@ -156,6 +159,7 @@ impl Default for GlobalSettings {
             close_to_tray: true,
             show_checkin_popup: true,
             boot_checkin: true,
+            boot_immediate: false,
             theme: ThemeMode::System,
             log_retention_days: 14,
             developer_mode: false,

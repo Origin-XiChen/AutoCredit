@@ -66,6 +66,7 @@ export const DEFAULT_SETTINGS: GlobalSettings = {
   closeToTray: true,
   showCheckinPopup: true,
   bootCheckin: true,
+  bootImmediate: false,
   theme: 'system',
   logRetentionDays: 14,
   developerMode: false,

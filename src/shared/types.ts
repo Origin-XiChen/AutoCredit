@@ -53,6 +53,8 @@ export interface GlobalSettings {
   showCheckinPopup: boolean
   /** 开机或网络恢复后，若已过签到时间则自动补签。 */
   bootCheckin: boolean
+  /** 开机并联网后，所有已启用程序立即签到一次，忽略设定时间。 */
+  bootImmediate: boolean
   theme: ThemeMode
   logRetentionDays: number
   developerMode: boolean
