@@ -139,6 +139,9 @@ pub fn run() {
             commands::window_maximize,
             commands::window_close,
             commands::update_check,
+            commands::update_mirrors,
+            commands::update_download,
+            commands::release_notes,
             commands::update_install,
         ])
         .run(tauri::generate_context!())

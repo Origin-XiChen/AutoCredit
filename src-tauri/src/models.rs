@@ -401,6 +401,19 @@ pub enum UpdatePhase {
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
+pub struct UpdateMirror {
+    pub id: String,
+    pub label: String,
+    pub url: String,
+    pub ok: bool,
+    pub latency_ms: u64,
+    pub speed_kbps: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateStatus {
     pub phase: UpdatePhase,
     pub message: String,

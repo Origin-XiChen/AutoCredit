@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AppId, BootstrapState, LogEntry, UpdateStatus } from '@shared/types'
+import type { AppId, BootstrapState, LogEntry, UpdateMirror, UpdateStatus } from '@shared/types'
 import type { SettingsTab } from './Settings'
 import SettingsPage from './Settings'
 import LogsPage from './Logs'
@@ -27,6 +27,9 @@ export default function App() {
   const [detecting, setDetecting] = useState<AppId | null>(null)
   const [probing, setProbing] = useState(false)
   const [updateNotice, setUpdateNotice] = useState<UpdateStatus | null>(null)
+  const [updateMirrors, setUpdateMirrors] = useState<UpdateMirror[] | null>(null)
+  const [mirrorsBusy, setMirrorsBusy] = useState(false)
+  const [releaseNotes, setReleaseNotes] = useState<string | null>(null)
   const toastId = useRef(0)
   const dismissedUpdate = useRef<string | null>(null)
 
@@ -70,6 +73,15 @@ export default function App() {
       setLogs((previous) => [entry, ...previous].slice(0, 2000))
     })
     const offUpdate = window.autoCredit.onUpdateStatus((status) => {
+      if (status.phase === 'error') {
+        if (!status.version || dismissedUpdate.current === status.version) return
+        setUpdateNotice((previous) =>
+          previous && previous.version === status.version
+            ? { ...previous, phase: 'error', message: status.message }
+            : previous,
+        )
+        return
+      }
       if (
         status.phase !== 'available' &&
         status.phase !== 'downloading' &&
@@ -111,6 +123,49 @@ export default function App() {
     return () => query.removeEventListener('change', apply)
   }, [state?.settings.theme])
 
+  useEffect(() => {
+    const version = updateNotice?.version
+    if (!version) return
+    let active = true
+    setReleaseNotes(null)
+    const fetchNotes = window.autoCredit.fetchReleaseNotes
+    if (!fetchNotes) return
+    void fetchNotes(version)
+      .then((body) => {
+        if (active && body.trim()) setReleaseNotes(body)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [updateNotice?.version])
+
+  useEffect(() => {
+    if (updateNotice?.phase !== 'available') return
+    let active = true
+    setMirrorsBusy(true)
+    setUpdateMirrors(null)
+    const test = window.autoCredit.testUpdateMirrors
+    if (!test) {
+      setMirrorsBusy(false)
+      return
+    }
+    void test()
+      .then((list) => {
+        if (active) setUpdateMirrors(list)
+      })
+      .catch(() => {
+        if (active) setUpdateMirrors([])
+      })
+      .finally(() => {
+        if (active) setMirrorsBusy(false)
+      })
+    return () => {
+      active = false
+      setMirrorsBusy(false)
+    }
+  }, [updateNotice?.version, updateNotice?.phase])
+
   const notify = (text: string, tone: ToastState['tone'] = 'info'): void => {
     toastId.current += 1
     setToast({ id: toastId.current, text, tone })
@@ -119,6 +174,29 @@ export default function App() {
   const dismissUpdate = (): void => {
     if (updateNotice?.version) dismissedUpdate.current = updateNotice.version
     setUpdateNotice(null)
+    setUpdateMirrors(null)
+    setReleaseNotes(null)
+  }
+
+  const retestMirrors = async (): Promise<void> => {
+    const test = window.autoCredit.testUpdateMirrors
+    if (!test) return
+    setMirrorsBusy(true)
+    try {
+      setUpdateMirrors(await test())
+    } catch {
+      setUpdateMirrors([])
+    } finally {
+      setMirrorsBusy(false)
+    }
+  }
+
+  const downloadFromMirror = (mirror: UpdateMirror): void => {
+    const download = window.autoCredit.downloadUpdate
+    if (!download || !mirror.ok) return
+    void download(mirror.id).catch((error) => {
+      notify(error instanceof Error ? error.message : '下载失败', 'error')
+    })
   }
 
   const updateProgress = !updateNotice
@@ -126,6 +204,19 @@ export default function App() {
     : updateNotice.phase === 'ready'
       ? 100
       : Math.round(updateNotice.progress ?? 0)
+
+  const updateNotes = releaseNotes ?? updateNotice?.notes
+  const updateHint = !updateNotice
+    ? ''
+    : updateNotice.phase === 'ready'
+      ? '下载和签名校验完成，重启应用即可安装。'
+      : updateNotice.phase === 'downloading'
+        ? `正在下载新版本… ${updateProgress}%`
+        : updateNotice.phase === 'error'
+          ? updateNotice.message
+          : mirrorsBusy
+            ? '正在测试所有镜像的速度…'
+            : '选择下方镜像开始下载。'
 
   const toggleMaster = async (next: boolean): Promise<void> => {
     setMasterBusy(true)
@@ -374,29 +465,74 @@ export default function App() {
             aria-modal="true"
             onClick={(event) => event.stopPropagation()}
           >
-            <span className="eyebrow">版本公告</span>
-            <h2>AutoCredit {updateNotice.version}</h2>
-            <p className="update-hint">
-              {updateNotice.phase === 'ready'
-                ? '新版本已下载完成，重启应用即可完成安装。'
-                : updateNotice.phase === 'downloading'
-                  ? `正在下载新版本… ${updateProgress}%`
-                  : '发现新版本，正在准备下载…'}
-            </p>
-            <div
-              className={`update-progress${updateNotice.phase === 'ready' ? ' done' : ''}`}
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={updateProgress}
-            >
-              <span style={{ width: `${updateProgress}%` }} />
+            <div className="update-body">
+              <span className="eyebrow">版本公告</span>
+              <h2>AutoCredit {updateNotice.version}</h2>
+              <p className="update-hint">{updateHint}</p>
+              {(updateNotice.phase === 'downloading' || updateNotice.phase === 'ready') && (
+                <div
+                  className={`update-progress${updateNotice.phase === 'ready' ? ' done' : ''}`}
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={updateProgress}
+                >
+                  <span style={{ width: `${updateProgress}%` }} />
+                </div>
+              )}
+              {updateNotes && (
+                <div className="update-notes">
+                  <Markdown source={updateNotes} />
+                </div>
+              )}
             </div>
-            {updateNotice.notes && (
-              <div className="update-notes">
-                <Markdown source={updateNotice.notes} />
+            <div
+              className={`mirror-drawer${
+                updateNotice.phase === 'available' ||
+                updateNotice.phase === 'downloading' ||
+                updateNotice.phase === 'error'
+                  ? ' open'
+                  : ''
+              }`}
+            >
+              <div className="mirror-handle" aria-hidden="true" />
+              <div className="mirror-head">
+                <span>下载镜像</span>
+                <button
+                  type="button"
+                  className="btn link"
+                  disabled={mirrorsBusy || updateNotice.phase === 'downloading'}
+                  onClick={() => void retestMirrors()}
+                >
+                  {mirrorsBusy ? '测速中…' : '重新测速'}
+                </button>
               </div>
-            )}
+              <div className="mirror-scroll">
+                {mirrorsBusy && !updateMirrors ? (
+                  <div className="mirror-empty">正在测试所有镜像的速度…</div>
+                ) : updateMirrors && updateMirrors.length > 0 ? (
+                  updateMirrors.map((mirror) => (
+                    <button
+                      key={mirror.id}
+                      type="button"
+                      className="mirror-row"
+                      disabled={!mirror.ok || updateNotice.phase === 'downloading'}
+                      onClick={() => downloadFromMirror(mirror)}
+                    >
+                      <span className="mirror-name">{mirror.label}</span>
+                      <span className={`mirror-speed ${mirror.ok ? 'ok' : 'bad'}`}>
+                        {mirror.ok
+                          ? `${Math.round(mirror.speedKbps)} KB/s · ${mirror.latencyMs} ms`
+                          : mirror.error ?? '不可用'}
+                      </span>
+                      <span className="mirror-action">{mirror.ok ? '下载' : '不可用'}</span>
+                    </button>
+                  ))
+                ) : (
+                  <div className="mirror-empty">暂时没有可用的镜像，请稍后重试。</div>
+                )}
+              </div>
+            </div>
             <div className="modal-actions">
               <button className="btn ghost" onClick={dismissUpdate}>
                 稍后
@@ -406,7 +542,11 @@ export default function App() {
                 disabled={updateNotice.phase !== 'ready'}
                 onClick={() => void window.autoCredit.installUpdate()}
               >
-                {updateNotice.phase === 'ready' ? '立即重启更新' : '下载中…'}
+                {updateNotice.phase === 'ready'
+                  ? '立即重启更新'
+                  : updateNotice.phase === 'downloading'
+                    ? '下载中…'
+                    : '请选择镜像'}
               </button>
             </div>
           </div>

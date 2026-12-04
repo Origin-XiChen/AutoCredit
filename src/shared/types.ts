@@ -171,6 +171,16 @@ export type UpdatePhase =
   | 'error'
   | 'blocked'
 
+export interface UpdateMirror {
+  id: string
+  label: string
+  url: string
+  ok: boolean
+  latencyMs: number
+  speedKbps: number
+  error?: string
+}
+
 export interface UpdateStatus {
   phase: UpdatePhase
   message: string
@@ -194,6 +204,9 @@ export interface AutoCreditApi {
   probeAll(): Promise<void>
   runNow(ids?: AppId[]): Promise<void>
   checkUpdates(): Promise<void>
+  testUpdateMirrors?(): Promise<UpdateMirror[]>
+  downloadUpdate?(mirrorId: string): Promise<void>
+  fetchReleaseNotes?(version: string): Promise<string>
   onUpdateStatus(callback: (status: UpdateStatus) => void): () => void
   onOpenSettingsAbout(callback: () => void): () => void
   installUpdate(): Promise<void>

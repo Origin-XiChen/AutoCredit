@@ -1,5 +1,7 @@
 use std::fs;
+use std::time::{Duration, Instant};
 
+use futures_util::StreamExt;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
@@ -9,8 +11,8 @@ use tauri_plugin_updater::UpdaterExt;
 use crate::checkin::{adapter_for, AdapterContext};
 use crate::models::{
     app_meta, now_iso, visible_app_ids, AppConfig, AppId, BootstrapState, DetectResult,
-    GlobalSettings, LocateResult, LogEntry, PopupData, RunStatus, SavePatResult, UpdatePhase,
-    UpdateStatus,
+    GlobalSettings, LocateResult, LogEntry, PopupData, RunStatus, SavePatResult, UpdateMirror,
+    UpdatePhase, UpdateStatus,
 };
 use crate::scheduler;
 use crate::state::AppState;
@@ -439,6 +441,386 @@ pub fn window_close(app: AppHandle) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct MirrorDef {
+    id: &'static str,
+    label: &'static str,
+    prefix: Option<&'static str>,
+}
+
+const MIRRORS: &[MirrorDef] = &[
+    MirrorDef {
+        id: "github",
+        label: "GitHub 直连",
+        prefix: None,
+    },
+    MirrorDef {
+        id: "ghproxy",
+        label: "ghproxy.net",
+        prefix: Some("https://ghproxy.net/"),
+    },
+    MirrorDef {
+        id: "ghfast",
+        label: "ghfast.top",
+        prefix: Some("https://ghfast.top/"),
+    },
+    MirrorDef {
+        id: "ghproxycc",
+        label: "ghproxy.cc",
+        prefix: Some("https://ghproxy.cc/"),
+    },
+    MirrorDef {
+        id: "ghproxycom",
+        label: "gh-proxy.com",
+        prefix: Some("https://gh-proxy.com/"),
+    },
+    MirrorDef {
+        id: "moeyy",
+        label: "github.moeyy.xyz",
+        prefix: Some("https://github.moeyy.xyz/"),
+    },
+    MirrorDef {
+        id: "llkk",
+        label: "gh.llkk.cc",
+        prefix: Some("https://gh.llkk.cc/"),
+    },
+];
+
+fn mirror_url(base: &str, mirror: &MirrorDef) -> String {
+    match mirror.prefix {
+        Some(prefix) => format!("{prefix}{base}"),
+        None => base.to_string(),
+    }
+}
+
+fn emit_update_error(
+    app: &AppHandle,
+    version: Option<String>,
+    notes: Option<String>,
+    message: String,
+) {
+    let _ = app.emit(
+        "update:status",
+        UpdateStatus {
+            phase: UpdatePhase::Error,
+            message,
+            version,
+            notes,
+            progress: None,
+        },
+    );
+}
+
+fn update_failure(app: &AppHandle, version: &str, notes: &Option<String>, message: String) -> String {
+    emit_update_error(app, Some(version.to_string()), notes.clone(), message.clone());
+    message
+}
+
+/// 优先直连 GitHub，失败时通过镜像代理检查 latest.json。
+async fn check_for_update(
+    app: &AppHandle,
+) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    let default_check = app
+        .updater_builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .map_err(|error| format!("更新器不可用：{error}"))?
+        .check()
+        .await;
+    let mut last_error = match default_check {
+        Ok(result) => return Ok(result),
+        Err(error) => error.to_string(),
+    };
+
+    for prefix in [
+        "https://ghproxy.net/",
+        "https://ghfast.top/",
+        "https://gh-proxy.com/",
+        "https://ghproxy.cc/",
+        "https://github.moeyy.xyz/",
+    ] {
+        let endpoint = format!(
+            "{prefix}https://github.com/Origin-XiChen/AutoCredit/releases/latest/download/latest.json"
+        );
+        let Ok(url) = tauri::Url::parse(&endpoint) else {
+            continue;
+        };
+        let Ok(builder) = app.updater_builder().endpoints(vec![url]) else {
+            continue;
+        };
+        match builder.timeout(Duration::from_secs(6)).build() {
+            Ok(updater) => match updater.check().await {
+                Ok(result) => return Ok(result),
+                Err(error) => last_error = error.to_string(),
+            },
+            Err(error) => last_error = error.to_string(),
+        }
+    }
+    Err(last_error)
+}
+
+#[tauri::command]
+pub async fn release_notes(version: String) -> Result<String, String> {
+    let url = format!(
+        "https://api.github.com/repos/Origin-XiChen/AutoCredit/releases/tags/v{version}"
+    );
+    let client = reqwest::Client::builder()
+        .user_agent("AutoCredit")
+        .timeout(Duration::from_secs(6))
+        .build()
+        .map_err(|error| format!("公告请求失败：{error}"))?;
+    let response = client
+        .get(url)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|error| format!("公告请求失败：{error}"))?;
+    if !response.status().is_success() {
+        return Err(format!("GitHub 返回 {}", response.status()));
+    }
+    let value: Value = response
+        .json()
+        .await
+        .map_err(|error| format!("公告解析失败：{error}"))?;
+    value
+        .get("body")
+        .and_then(|body| body.as_str())
+        .map(str::to_string)
+        .filter(|body| !body.trim().is_empty())
+        .ok_or_else(|| "公告内容为空".to_string())
+}
+
+/// 并行测试所有镜像的延迟和下载速度，返回按固定顺序排列的结果。
+#[tauri::command]
+pub async fn update_mirrors(app: AppHandle) -> Result<Vec<UpdateMirror>, String> {
+    let base = {
+        let state = app.state::<AppState>();
+        let guard = state
+            .update
+            .lock()
+            .map_err(|_| "更新状态不可用".to_string())?;
+        guard
+            .as_ref()
+            .map(|update| update.download_url.to_string())
+            .ok_or_else(|| "没有可用的更新".to_string())?
+    };
+    let client = reqwest::Client::builder()
+        .user_agent("AutoCredit")
+        .timeout(Duration::from_secs(8))
+        .build()
+        .map_err(|error| format!("镜像测速失败：{error}"))?;
+
+    let results = futures_util::future::join_all(MIRRORS.iter().map(|mirror| {
+        let client = client.clone();
+        let base = base.clone();
+        async move {
+            let url = mirror_url(&base, mirror);
+            let start = Instant::now();
+            let mut latency_ms = 0u64;
+            let mut speed_kbps = 0.0;
+            let mut error = None;
+            match client
+                .get(&url)
+                .header(reqwest::header::RANGE, "bytes=0-262143")
+                .send()
+                .await
+            {
+                Ok(response) => {
+                    let status = response.status();
+                    if !status.is_success() && status.as_u16() != 206 {
+                        error = Some(format!("HTTP {}", status.as_u16()));
+                    } else {
+                        let content_type = response
+                            .headers()
+                            .get(reqwest::header::CONTENT_TYPE)
+                            .and_then(|value| value.to_str().ok())
+                            .unwrap_or("")
+                            .to_string();
+                        let content_length = response
+                            .headers()
+                            .get(reqwest::header::CONTENT_LENGTH)
+                            .and_then(|value| value.to_str().ok())
+                            .and_then(|value| value.parse::<u64>().ok());
+                        if content_type.starts_with("text/html") {
+                            error = Some("镜像返回网页而不是安装包".to_string());
+                        } else if status.as_u16() == 200 {
+                            if let Some(total) = content_length {
+                                if total > 0 && total < 1_000_000 {
+                                    error = Some("镜像文件大小异常".to_string());
+                                }
+                            }
+                        }
+                        let mut stream = response.bytes_stream();
+                        let mut received = 0usize;
+                        while let Some(chunk) = stream.next().await {
+                            match chunk {
+                                Ok(chunk) => {
+                                    if latency_ms == 0 {
+                                        latency_ms = start.elapsed().as_millis() as u64;
+                                    }
+                                    received += chunk.len();
+                                    if received >= 262_144 {
+                                        break;
+                                    }
+                                }
+                                Err(err) => {
+                                    error = Some(format!("读取失败：{err}"));
+                                    break;
+                                }
+                            }
+                        }
+                        if received == 0 && error.is_none() {
+                            error = Some("镜像没有返回数据".to_string());
+                        }
+                        let elapsed = start.elapsed().as_secs_f64().max(0.001);
+                        speed_kbps = received as f64 / elapsed / 1024.0;
+                        if latency_ms == 0 {
+                            latency_ms = (elapsed * 1000.0) as u64;
+                        }
+                    }
+                }
+                Err(err) => error = Some(format!("连接失败：{err}")),
+            }
+            UpdateMirror {
+                id: mirror.id.to_string(),
+                label: mirror.label.to_string(),
+                url,
+                ok: error.is_none(),
+                latency_ms,
+                speed_kbps,
+                error,
+            }
+        }
+    }))
+    .await;
+    Ok(results)
+}
+
+/// 从用户选择的镜像下载安装包，并使用 Tauri updater 的签名公钥校验。
+#[tauri::command]
+pub async fn update_download(app: AppHandle, mirror_id: String) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let _guard = state.update_lock.lock().await;
+    let (update, version, notes) = {
+        let guard = state
+            .update
+            .lock()
+            .map_err(|_| "更新状态不可用".to_string())?;
+        let update = guard
+            .clone()
+            .ok_or_else(|| "没有可用的更新".to_string())?;
+        let version = update.version.clone();
+        let notes = update.body.clone();
+        (update, version, notes)
+    };
+    let mirror = MIRRORS
+        .iter()
+        .find(|mirror| mirror.id == mirror_id)
+        .ok_or_else(|| "未知的下载镜像".to_string())?;
+    let label = mirror.label;
+    let url = mirror_url(update.download_url.as_str(), mirror);
+
+    if let Ok(mut guard) = state.update_bytes.lock() {
+        *guard = None;
+    }
+
+    let client = reqwest::Client::builder()
+        .user_agent("AutoCredit")
+        .timeout(Duration::from_secs(300))
+        .build()
+        .map_err(|error| update_failure(&app, &version, &notes, format!("下载失败：{error}")))?;
+    let response = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|error| update_failure(&app, &version, &notes, format!("下载失败：{error}")))?;
+    if !response.status().is_success() {
+        return Err(update_failure(
+            &app,
+            &version,
+            &notes,
+            format!("镜像返回 HTTP {}", response.status().as_u16()),
+        ));
+    }
+    let total = response
+        .headers()
+        .get(reqwest::header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok());
+
+    let _ = app.emit(
+        "update:status",
+        UpdateStatus {
+            phase: UpdatePhase::Downloading,
+            message: format!("正在从 {label} 下载新版本 {version}… 0%"),
+            version: Some(version.clone()),
+            notes: notes.clone(),
+            progress: Some(0.0),
+        },
+    );
+
+    let mut stream = response.bytes_stream();
+    let mut bytes = Vec::with_capacity(total.unwrap_or(4_500_000) as usize);
+    let mut received = 0u64;
+    let mut last_percent = -1i32;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|error| {
+            update_failure(&app, &version, &notes, format!("下载中断：{error}"))
+        })?;
+        received += chunk.len() as u64;
+        bytes.extend_from_slice(&chunk);
+        if let Some(total) = total {
+            if total > 0 {
+                let percent = (received as f64 / total as f64 * 100.0).min(100.0);
+                let rounded = percent as i32;
+                if rounded != last_percent {
+                    last_percent = rounded;
+                    let _ = app.emit(
+                        "update:status",
+                        UpdateStatus {
+                            phase: UpdatePhase::Downloading,
+                            message: format!(
+                                "正在从 {label} 下载新版本 {version}… {rounded}%"
+                            ),
+                            version: Some(version.clone()),
+                            notes: notes.clone(),
+                            progress: Some(percent),
+                        },
+                    );
+                }
+            }
+        }
+    }
+    if bytes.is_empty() {
+        return Err(update_failure(
+            &app,
+            &version,
+            &notes,
+            "镜像没有返回安装包".to_string(),
+        ));
+    }
+    update
+        .verify(&bytes)
+        .map_err(|error| update_failure(&app, &version, &notes, format!("镜像文件校验失败：{error}")))?;
+    if let Ok(mut guard) = state.update_bytes.lock() {
+        *guard = Some(bytes);
+    }
+    if let Ok(mut guard) = state.update_ready_version.lock() {
+        *guard = Some(version.clone());
+    }
+    let _ = app.emit(
+        "update:status",
+        UpdateStatus {
+            phase: UpdatePhase::Ready,
+            message: format!("新版本 {version} 已从 {label} 下载并校验完成"),
+            version: Some(version),
+            notes,
+            progress: Some(100.0),
+        },
+    );
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn update_check(app: AppHandle) {
     let state = app.state::<AppState>();
@@ -469,24 +851,7 @@ pub async fn update_check(app: AppHandle) {
         },
     );
 
-    let updater = match app.updater() {
-        Ok(updater) => updater,
-        Err(error) => {
-            let _ = app.emit(
-                "update:status",
-                UpdateStatus {
-                    phase: UpdatePhase::Error,
-                    message: format!("更新器不可用：{error}"),
-                    version: None,
-                    notes: None,
-                    progress: None,
-                },
-            );
-            return;
-        }
-    };
-
-    match updater.check().await {
+    match check_for_update(&app).await {
         Ok(Some(update)) => {
             let version = update.version.clone();
             let notes = update.body.clone();
@@ -497,7 +862,11 @@ pub async fn update_check(app: AppHandle) {
                 .lock()
                 .ok()
                 .and_then(|guard| guard.clone());
-            if ready_version.as_deref() == Some(version.as_str()) {
+            let already_ready = ready_version.as_deref() == Some(version.as_str());
+            if let Ok(mut guard) = state.update.lock() {
+                *guard = Some(update);
+            }
+            if already_ready {
                 state
                     .logger
                     .info(format!("新版本 {version} 已下载，等待安装"));
@@ -513,85 +882,26 @@ pub async fn update_check(app: AppHandle) {
                 );
                 return;
             }
+            if let Ok(mut guard) = state.update_bytes.lock() {
+                *guard = None;
+            }
+            if let Ok(mut guard) = state.update_ready_version.lock() {
+                *guard = None;
+            }
 
             let _ = app.emit(
                 "update:status",
                 UpdateStatus {
                     phase: UpdatePhase::Available,
-                    message: format!("发现新版本 {version}，正在后台下载…"),
+                    message: format!("发现新版本 {version}，请选择下载镜像"),
                     version: Some(version.clone()),
-                    notes: notes.clone(),
+                    notes,
                     progress: Some(0.0),
                 },
             );
             state
                 .logger
-                .info(format!("发现新版本 {version}，正在后台下载"));
-
-            let progress_app = app.clone();
-            let progress_version = version.clone();
-            let progress_notes = notes.clone();
-            let mut downloaded: u64 = 0;
-            let mut last_percent: i32 = -1;
-            match update
-                .download_and_install(
-                    move |chunk_len, content_len| {
-                        downloaded += chunk_len as u64;
-                        let Some(total) = content_len else {
-                            return;
-                        };
-                        if total == 0 {
-                            return;
-                        }
-                        let percent = (downloaded as f64 / total as f64 * 100.0).min(100.0);
-                        let rounded = percent as i32;
-                        if rounded == last_percent {
-                            return;
-                        }
-                        last_percent = rounded;
-                        let _ = progress_app.emit(
-                            "update:status",
-                            UpdateStatus {
-                                phase: UpdatePhase::Downloading,
-                                message: format!("正在下载新版本 {progress_version}… {rounded}%"),
-                                version: Some(progress_version.clone()),
-                                notes: progress_notes.clone(),
-                                progress: Some(percent),
-                            },
-                        );
-                    },
-                    || {},
-                )
-                .await
-            {
-                Ok(()) => {
-                    if let Ok(mut guard) = state.update_ready_version.lock() {
-                        *guard = Some(version.clone());
-                    }
-                    let _ = app.emit(
-                        "update:status",
-                        UpdateStatus {
-                            phase: UpdatePhase::Ready,
-                            message: format!("新版本 {version} 已下载，重启应用后完成安装"),
-                            version: Some(version),
-                            notes,
-                            progress: Some(100.0),
-                        },
-                    );
-                }
-                Err(error) => {
-                    let _ = app.emit(
-                        "update:status",
-                        UpdateStatus {
-                            phase: UpdatePhase::Error,
-                            message: format!("更新下载失败：{error}"),
-                            version: None,
-                            notes: None,
-                            progress: None,
-                        },
-                    );
-                }
-            }
+                .info(format!("发现新版本 {version}，等待选择下载镜像"));
         }
         Ok(None) => {
             let version = app.package_info().version.to_string();
@@ -622,8 +932,24 @@ pub async fn update_check(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn update_install(app: AppHandle) {
-    app.restart();
+pub async fn update_install(app: AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let update = state
+        .update
+        .lock()
+        .map_err(|_| "更新状态不可用".to_string())?
+        .clone()
+        .ok_or_else(|| "没有可安装的更新".to_string())?;
+    let bytes = state
+        .update_bytes
+        .lock()
+        .map_err(|_| "更新状态不可用".to_string())?
+        .take()
+        .ok_or_else(|| "更新尚未下载完成".to_string())?;
+    update
+        .install(bytes)
+        .map_err(|error| format!("安装失败：{error}"))?;
+    Ok(())
 }
 
 pub(crate) fn emit_state(app: &AppHandle) {

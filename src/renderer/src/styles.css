@@ -1937,10 +1937,27 @@ a {
 }
 
 .modal-card.update-announce {
-  width: 400px;
-  max-width: calc(100% - 48px);
+  width: min(580px, calc(100vw - 48px));
+  height: min(72vh, 620px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   padding: 22px 22px 18px;
   text-align: left;
+}
+
+.update-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.update-announce .modal-actions {
+  flex: none;
+  justify-content: flex-end;
+  margin-top: 16px;
 }
 
 .update-announce .eyebrow {
@@ -1962,12 +1979,125 @@ a {
 }
 
 .update-notes {
+  flex: 1;
+  min-height: 0;
   margin: 12px 0 0;
   padding: 10px 12px;
   border-radius: 9px;
   background: rgba(120, 120, 128, 0.09);
-  max-height: 220px;
   overflow-y: auto;
+}
+
+.mirror-drawer {
+  flex: none;
+  max-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  border-top: 1px solid transparent;
+  transition:
+    max-height 0.28s cubic-bezier(0.2, 0.8, 0.2, 1),
+    padding-top 0.28s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.2s ease,
+    border-color 0.2s ease;
+}
+
+.mirror-drawer.open {
+  max-height: 230px;
+  opacity: 1;
+  padding-top: 10px;
+  border-top-color: var(--card-border);
+}
+
+.mirror-handle {
+  width: 34px;
+  height: 4px;
+  margin: 0 auto 8px;
+  border-radius: 999px;
+  background: rgba(120, 120, 128, 0.25);
+}
+
+.mirror-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 176px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.mirror-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.mirror-empty {
+  padding: 8px 2px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.mirror-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.mirror-row:hover:not(:disabled) {
+  background: var(--nav-active);
+  border-color: var(--card-border-strong);
+}
+
+.mirror-row:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.mirror-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mirror-speed {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.mirror-speed.ok {
+  color: #1f9d4d;
+}
+
+.mirror-speed.bad {
+  color: var(--red);
+}
+
+.mirror-action {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--accent);
+}
+
+.mirror-row:disabled .mirror-action {
+  color: var(--text-3);
 }
 
 .markdown {
@@ -2037,11 +2167,6 @@ a {
   font: inherit;
   cursor: pointer;
   text-decoration: underline;
-}
-
-.update-announce .modal-actions {
-  justify-content: flex-end;
-  margin-top: 16px;
 }
 
 @keyframes modalIn {

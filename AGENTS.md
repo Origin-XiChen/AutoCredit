@@ -23,14 +23,14 @@
 | 项目 | 值 |
 | --- | --- |
 | 名称 | AutoCredit |
-| 当前版本 | **1.2.0**（Tauri 2 正式版）；Electron 1.1.5 为上一代实现，配置与密钥双向兼容 |
+| 当前版本 | **1.2.11**（Tauri 2 正式版）；Electron 1.1.5 为上一代实现，配置与密钥双向兼容 |
 | 平台 | Windows 10 / 11 桌面应用 |
 | 技术栈 | Tauri 2 + Rust + React 19 + TypeScript + tauri-plugin-updater；Electron 45 + electron-vite 代码保留在 `src/main` 供历史/桥接使用 |
 | 仓库 | https://github.com/Origin-XiChen/AutoCredit |
 | 分支 | `main`（Tauri 2 正式版）/ `tauri-migration`（迁移记录） |
 | 许可证 | GPL-3.0-only |
 | 安装包产物 | Tauri：`src-tauri/target/release/bundle/nsis/AutoCredit_<version>_x64-setup.exe` + `.sig`；Electron 历史产物：`release/AutoCredit-<version>-Setup.exe`、`.blockmap`、`latest.yml` |
-| 最后更新 | 2026-11-27 |
+| 最后更新 | 2026-12-04 |
 
 产品定位：每天在 **Trae CN、Qoder、Qoder CN、WorkBuddy** 上自动签到并领取积分。豆包为默认隐藏的实验功能，仅在设置中开启开发者模式后可见。
 
@@ -248,6 +248,7 @@ scripts/installer.mjs           引导器 prepare / dev / build 编排
 | 1.1.4 | 设置页支持为 Trae CN、WorkBuddy、豆包手动填写/浏览/自动搜索路径；自动搜索兼容非默认安装目录，自定义路径无效时自动回退 |
 | 1.1.5 | 设置新增「签到提醒窗口」开关（`showCheckinPopup`），关闭后静默签到；精简 Electron 语言包与冗余运行时依赖，减小安装体积 |
 | 1.2.0 | 迁移至 Tauri 2：Rust 后端、同一 React 渲染层、托盘/单实例/自启/弹窗、DPAPI + Electron v10 密钥兼容、内置更新器；安装器自动静默卸载 Electron 旧版并保留 `%APPDATA%\AutoCredit` 数据；签到提醒新增倒计时 → 黄色三点签到中 → 绿色勾/红色 × 状态流转；新增自绘安装引导器（名称、立即安装、路径、更多设置） |
+| 1.2.11 | 更新窗口展示全部镜像测速结果并支持点击任一镜像下载；公告改为拉取 GitHub Release 并渲染 Markdown；镜像区改为上滑抽屉且弹窗高度固定，内容加载时不再跳变；更新检查失败时自动回退镜像获取 `latest.json` |
 
 ---
 

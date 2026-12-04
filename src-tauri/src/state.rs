@@ -23,6 +23,8 @@ pub struct AppState {
     pub network_checked_at: Mutex<Option<String>>,
     pub update_lock: tokio::sync::Mutex<()>,
     pub update_ready_version: Mutex<Option<String>>,
+    pub update: Mutex<Option<tauri_plugin_updater::Update>>,
+    pub update_bytes: Mutex<Option<Vec<u8>>>,
 }
 
 impl AppState {
@@ -43,6 +45,8 @@ impl AppState {
             network_checked_at: Mutex::new(None),
             update_lock: tokio::sync::Mutex::new(()),
             update_ready_version: Mutex::new(None),
+            update: Mutex::new(None),
+            update_bytes: Mutex::new(None),
         }
     }
 

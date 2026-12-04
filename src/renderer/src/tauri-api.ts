@@ -12,6 +12,7 @@ import type {
   PopupData,
   PopupPhasePayload,
   SavePatResult,
+  UpdateMirror,
   UpdateStatus,
 } from '@shared/types'
 
@@ -48,6 +49,9 @@ export function installTauriApi(): void {
     probeAll: () => invoke('probe_all'),
     runNow: (ids?: AppId[]) => invoke('run_now', { ids }),
     checkUpdates: () => invoke('update_check'),
+    testUpdateMirrors: () => invoke<UpdateMirror[]>('update_mirrors'),
+    downloadUpdate: (mirrorId: string) => invoke('update_download', { mirrorId }),
+    fetchReleaseNotes: (version: string) => invoke<string>('release_notes', { version }),
     onUpdateStatus: (callback) => subscribe<UpdateStatus>('update:status', callback),
     onOpenSettingsAbout: (callback) => subscribe<void>('ui:settings-about', () => callback()),
     installUpdate: () => invoke('update_install'),
