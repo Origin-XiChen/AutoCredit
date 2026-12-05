@@ -2484,7 +2484,7 @@ a {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding: 22px 22px 18px;
+  padding: 22px 0 18px;
   text-align: left;
 }
 
@@ -2493,6 +2493,7 @@ a {
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  padding: 0 22px;
 }
 
 .update-body {
@@ -2506,6 +2507,7 @@ a {
   flex: none;
   justify-content: flex-end;
   margin-top: 16px;
+  padding: 0 22px;
 }
 
 .update-announce .eyebrow {
@@ -2541,18 +2543,8 @@ a {
   padding-bottom: 342px;
 }
 
-.drawer-scrim {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.04) 52%, transparent 82%);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.25s ease;
-}
-
-.drawer-scrim.visible {
-  opacity: 1;
+.update-stage.drawer-peek .update-notes {
+  padding-bottom: 58px;
 }
 
 .mirror-drawer {
@@ -2562,27 +2554,20 @@ a {
   left: 0;
   z-index: 2;
   height: min(330px, calc(100% - 12px));
-  padding: 10px 14px 12px;
-  border: 1px solid var(--card-border-strong);
-  border-bottom: none;
-  border-radius: 16px 16px 0 0;
+  padding: 10px 22px 12px;
+  border-top: 1px solid var(--card-border-strong);
   background: var(--card);
-  box-shadow:
-    0 -18px 40px rgba(0, 0, 0, 0.16),
-    0 -1px 0 rgba(255, 255, 255, 0.55) inset;
   overflow: hidden;
   opacity: 0;
   pointer-events: none;
-  transform: translateY(calc(100% + 18px));
-  transition:
-    transform 0.32s cubic-bezier(0.2, 0.8, 0.2, 1),
-    opacity 0.22s ease;
+  transform: translateY(100%);
+  transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-[data-theme='dark'] .mirror-drawer {
-  box-shadow:
-    0 -18px 40px rgba(0, 0, 0, 0.5),
-    0 -1px 0 rgba(255, 255, 255, 0.06) inset;
+.mirror-drawer.peek {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(calc(100% - 50px));
 }
 
 .mirror-drawer.open {
@@ -2592,11 +2577,51 @@ a {
 }
 
 .mirror-handle {
+  display: block;
   width: 34px;
   height: 4px;
   margin: 0 auto 8px;
+  padding: 0;
+  border: none;
   border-radius: 999px;
   background: rgba(120, 120, 128, 0.25);
+  cursor: pointer;
+}
+
+.mirror-handle:hover {
+  background: rgba(120, 120, 128, 0.42);
+}
+
+.mirror-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mirror-collapse {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-3);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mirror-collapse:hover {
+  color: var(--text);
+}
+
+.mirror-collapse svg {
+  transition: transform 0.24s ease;
+}
+
+.mirror-collapse.open svg {
+  transform: rotate(180deg);
 }
 
 .mirror-scroll {

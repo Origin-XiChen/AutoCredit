@@ -5,7 +5,7 @@ import SettingsPage from './Settings'
 import LogsPage from './Logs'
 import Overview from './Overview'
 import Markdown from './Markdown'
-import { IconHome, IconLogs, IconSettings, IconCheck } from './ui'
+import { IconHome, IconLogs, IconSettings, IconCheck, IconChevron } from './ui'
 
 type Page = 'overview' | 'logs' | 'settings'
 
@@ -30,6 +30,7 @@ export default function App() {
   const [updateMirrors, setUpdateMirrors] = useState<UpdateMirror[] | null>(null)
   const [mirrorsBusy, setMirrorsBusy] = useState(false)
   const [releaseNotes, setReleaseNotes] = useState<string | null>(null)
+  const [drawerCollapsed, setDrawerCollapsed] = useState(false)
   const toastId = useRef(0)
   const dismissedUpdate = useRef<string | null>(null)
 
@@ -126,6 +127,7 @@ export default function App() {
   useEffect(() => {
     const version = updateNotice?.version
     if (!version) return
+    setDrawerCollapsed(false)
     let active = true
     setReleaseNotes(null)
     const fetchNotes = window.autoCredit.fetchReleaseNotes
@@ -206,10 +208,11 @@ export default function App() {
       : Math.round(updateNotice.progress ?? 0)
 
   const updateNotes = releaseNotes ?? updateNotice?.notes
-  const drawerOpen =
+  const drawerAvailable =
     updateNotice?.phase === 'available' ||
     updateNotice?.phase === 'downloading' ||
     updateNotice?.phase === 'error'
+  const drawerOpen = drawerAvailable && !drawerCollapsed
   const updateHint = !updateNotice
     ? ''
     : updateNotice.phase === 'ready'
@@ -469,7 +472,9 @@ export default function App() {
             aria-modal="true"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className={`update-stage${drawerOpen ? ' drawer-open' : ''}`}>
+            <div
+              className={`update-stage${drawerOpen ? ' drawer-open' : drawerAvailable ? ' drawer-peek' : ''}`}
+            >
               <div className="update-body">
                 <span className="eyebrow">版本公告</span>
                 <h2>AutoCredit {updateNotice.version}</h2>
@@ -491,45 +496,63 @@ export default function App() {
                   </div>
                 )}
               </div>
-              <div className={`drawer-scrim${drawerOpen ? ' visible' : ''}`} aria-hidden="true" />
-              <div className={`mirror-drawer${drawerOpen ? ' open' : ''}`}>
-              <div className="mirror-handle" aria-hidden="true" />
-              <div className="mirror-head">
-                <span>下载镜像</span>
+              <div
+                className={`mirror-drawer${drawerOpen ? ' open' : drawerAvailable ? ' peek' : ''}`}
+              >
                 <button
                   type="button"
-                  className="btn link"
-                  disabled={mirrorsBusy || updateNotice.phase === 'downloading'}
-                  onClick={() => void retestMirrors()}
-                >
-                  {mirrorsBusy ? '测速中…' : '重新测速'}
-                </button>
-              </div>
-              <div className="mirror-scroll">
-                {mirrorsBusy && !updateMirrors ? (
-                  <div className="mirror-empty">正在测试所有镜像的速度…</div>
-                ) : updateMirrors && updateMirrors.length > 0 ? (
-                  updateMirrors.map((mirror) => (
+                  className="mirror-handle"
+                  aria-label={drawerOpen ? '收起下载镜像' : '展开下载镜像'}
+                  aria-expanded={drawerOpen}
+                  onClick={() => setDrawerCollapsed(drawerOpen)}
+                />
+                <div className="mirror-head">
+                  <span>下载镜像</span>
+                  <div className="mirror-head-actions">
                     <button
-                      key={mirror.id}
                       type="button"
-                      className="mirror-row"
-                      disabled={updateNotice.phase === 'downloading'}
-                      onClick={() => downloadFromMirror(mirror)}
+                      className="btn link"
+                      disabled={mirrorsBusy || updateNotice.phase === 'downloading'}
+                      onClick={() => void retestMirrors()}
                     >
-                      <span className="mirror-name">{mirror.label}</span>
-                      <span className={`mirror-speed ${mirror.ok ? 'ok' : 'bad'}`}>
-                        {mirror.ok
-                          ? `${Math.round(mirror.speedKbps)} KB/s · ${mirror.latencyMs} ms`
-                          : mirror.error ?? '测速未通过'}
-                      </span>
-                      <span className="mirror-action">{mirror.ok ? '下载' : '仍可尝试'}</span>
+                      {mirrorsBusy ? '测速中…' : '重新测速'}
                     </button>
-                  ))
-                ) : (
-                  <div className="mirror-empty">暂时没有可用的镜像，请稍后重试。</div>
-                )}
-              </div>
+                    <button
+                      type="button"
+                      className={`mirror-collapse${drawerOpen ? ' open' : ''}`}
+                      aria-expanded={drawerOpen}
+                      onClick={() => setDrawerCollapsed(drawerOpen)}
+                    >
+                      {drawerOpen ? '收起' : '展开'}
+                      <IconChevron size={12} />
+                    </button>
+                  </div>
+                </div>
+                <div className="mirror-scroll">
+                  {mirrorsBusy && !updateMirrors ? (
+                    <div className="mirror-empty">正在测试所有镜像的速度…</div>
+                  ) : updateMirrors && updateMirrors.length > 0 ? (
+                    updateMirrors.map((mirror) => (
+                      <button
+                        key={mirror.id}
+                        type="button"
+                        className="mirror-row"
+                        disabled={updateNotice.phase === 'downloading'}
+                        onClick={() => downloadFromMirror(mirror)}
+                      >
+                        <span className="mirror-name">{mirror.label}</span>
+                        <span className={`mirror-speed ${mirror.ok ? 'ok' : 'bad'}`}>
+                          {mirror.ok
+                            ? `${Math.round(mirror.speedKbps)} KB/s · ${mirror.latencyMs} ms`
+                            : mirror.error ?? '测速未通过'}
+                        </span>
+                        <span className="mirror-action">{mirror.ok ? '下载' : '仍可尝试'}</span>
+                      </button>
+                    ))
+                  ) : (
+                    <div className="mirror-empty">暂时没有可用的镜像，请稍后重试。</div>
+                  )}
+                </div>
               </div>
             </div>
             <div className="modal-actions">
