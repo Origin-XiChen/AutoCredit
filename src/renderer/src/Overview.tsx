@@ -1,14 +1,16 @@
 import { useState } from 'react'
 import { APP_META, visibleAppIds } from '@shared/constants'
-import type { AppId, BootstrapState } from '@shared/types'
+import type { AppId, BootstrapState, RunStatus } from '@shared/types'
 import type { SettingsTab } from './Settings'
 import {
   AppGlyph,
   IconArchive,
+  IconBell,
   IconBolt,
   IconChevron,
   IconClock,
   IconRefresh,
+  IconX,
   STATUS_META,
   StatusPill,
   Switch,
@@ -181,7 +183,7 @@ export default function Overview({
   probing,
   onOpenSettings,
 }: OverviewProps) {
-  const [showInactive, setShowInactive] = useState(false)
+  const [showInactiveModal, setShowInactiveModal] = useState(false)
   const done = checkedInCount(state)
   const enabled = enabledCount(state)
   const credits = totalCredits(state)
@@ -190,6 +192,24 @@ export default function Overview({
   const activeIds = appIds.filter((id) => state.apps[id].enabled)
   const inactiveIds = appIds.filter((id) => !state.apps[id].enabled)
   const next = overallNext(state)
+  const statusLabel = (status?: RunStatus): string =>
+    status ? STATUS_META[status]?.label ?? status : '未知'
+  const changedInactive = inactiveIds
+    .map((id) => ({ id, meta: APP_META[id], runtime: state.runtime[id] }))
+    .filter(
+      ({ runtime }) =>
+        runtime.disabledChangeStatus != null &&
+        runtime.disabledBaselineStatus != null &&
+        runtime.disabledChangeStatus !== runtime.disabledBaselineStatus,
+    )
+  const tickerItems = inactiveIds.map((id) => {
+    const runtime = state.runtime[id]
+    const tone = STATUS_META[runtime.status]?.tone ?? 'neutral'
+    const text = runtime.message?.trim() || STATUS_META[runtime.status]?.label || '状态未知'
+    return { id, tone, text: `${APP_META[id].name} · ${text}` }
+  })
+  const tickerDuration = `${Math.max(18, tickerItems.length * 6)}s`
+  const openInactiveModal = (): void => setShowInactiveModal(true)
 
   return (
     <div className="page overview-page">
@@ -253,6 +273,29 @@ export default function Overview({
               <span>下一轮</span>
             </div>
           </div>
+          {changedInactive.length > 0 && (
+            <div className="hero-alert">
+              <span className="hero-alert-icon">
+                <IconBell size={16} />
+              </span>
+              <div className="hero-alert-copy">
+                <strong>{changedInactive.length} 个已关闭程序状态有变化</strong>
+                <span>
+                  {changedInactive
+                    .slice(0, 2)
+                    .map(
+                      ({ meta, runtime }) =>
+                        `${meta.name}：${statusLabel(runtime.disabledBaselineStatus)} → ${statusLabel(runtime.disabledChangeStatus)}`,
+                    )
+                    .join(' · ')}
+                  {changedInactive.length > 2 ? ` 等 ${changedInactive.length} 项` : ''}
+                </span>
+              </div>
+              <button className="btn link sm" onClick={openInactiveModal}>
+                查看
+              </button>
+            </div>
+          )}
         </div>
         <div className="hero-control">
           <div className="hero-ring">
@@ -265,8 +308,40 @@ export default function Overview({
             />
           </div>
           <span>{master ? '按计划静默运行' : '点击开启'}</span>
+          {inactiveIds.length > 0 && (
+            <button type="button" className="hero-disabled-btn" onClick={openInactiveModal}>
+              <IconArchive size={13} />
+              已关闭 {inactiveIds.length}
+            </button>
+          )}
         </div>
       </section>
+
+      {tickerItems.length > 0 && (
+        <button
+          type="button"
+          className="status-ticker"
+          onClick={openInactiveModal}
+          title="展开已关闭的签到"
+          aria-label={`已关闭的签到状态：${tickerItems.map((item) => item.text).join('；')}`}
+        >
+          <span className="ticker-label">
+            <IconArchive size={13} />
+            已关闭
+          </span>
+          <span className="ticker-window">
+            <span className="ticker-track" style={{ animationDuration: tickerDuration }}>
+              {[...tickerItems, ...tickerItems].map((item, index) => (
+                <span className="ticker-item" key={`${item.id}-${index}`}>
+                  <i className={`ticker-dot tone-${item.tone}`} />
+                  {item.text}
+                </span>
+              ))}
+            </span>
+          </span>
+          <IconChevron size={14} className="ticker-chevron" />
+        </button>
+      )}
 
       <div className="active-head">
         <div>
@@ -303,55 +378,8 @@ export default function Overview({
             <IconBolt size={22} />
           </span>
           <strong>今天还没有正在签到的程序</strong>
-          <p>在下方「已关闭的签到」中打开需要的程序。</p>
+          <p>点击主开关旁的「已关闭」按钮，打开管理窗口。</p>
         </div>
-      )}
-
-      {inactiveIds.length > 0 && (
-        <section className={`inactive-section${showInactive ? ' open' : ''}`}>
-          <button
-            type="button"
-            className="inactive-toggle"
-            aria-expanded={showInactive}
-            onClick={() => setShowInactive((open) => !open)}
-          >
-            <span className="inactive-mark">
-              <IconArchive size={16} />
-            </span>
-            <span className="inactive-title">已关闭的签到</span>
-            <span className="inactive-count">{inactiveIds.length}</span>
-            <span className="inactive-hint">{showInactive ? '收起' : '展开管理'}</span>
-            <IconChevron className="inactive-chevron" />
-          </button>
-          <div className="inactive-body">
-            <div className="inactive-inner">
-              {inactiveIds.map((id) => {
-                const meta = APP_META[id]
-                const runtime = state.runtime[id]
-                return (
-                  <div className="inactive-row" key={id}>
-                    <AppGlyph id={id} size={32} />
-                    <div className="inactive-copy">
-                      <strong>{meta.name}</strong>
-                      <small>{runtime.message || meta.description}</small>
-                    </div>
-                    <button
-                      className="btn ghost sm"
-                      onClick={() => onOpenSettings('apps', id)}
-                    >
-                      设置
-                    </button>
-                    <Switch
-                      checked={false}
-                      onChange={(nextEnabled) => onToggleApp(id, nextEnabled)}
-                      label={`启用 ${meta.name}`}
-                    />
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        </section>
       )}
 
       <div className="notice">
@@ -362,6 +390,81 @@ export default function Overview({
           全屏、游戏或演示模式下不会弹窗，会直接静默签到。
         </p>
       </div>
+
+      {showInactiveModal && (
+        <div className="modal-backdrop" role="presentation" onClick={() => setShowInactiveModal(false)}>
+          <div
+            className="modal-card inactive-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="已关闭的签到"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="inactive-modal-head">
+              <div>
+                <span className="eyebrow">关闭的签到</span>
+                <h2>
+                  已关闭的签到
+                  <span className="inactive-count">{inactiveIds.length}</span>
+                </h2>
+                <p>这些程序不会自动签到，但会定期检查状态。</p>
+              </div>
+              <button
+                type="button"
+                className="modal-close"
+                aria-label="关闭"
+                onClick={() => setShowInactiveModal(false)}
+              >
+                <IconX size={16} />
+              </button>
+            </header>
+
+            <div className="inactive-modal-list">
+              {inactiveIds.length > 0 ? (
+                inactiveIds.map((id) => {
+                  const meta = APP_META[id]
+                  const runtime = state.runtime[id]
+                  const changed =
+                    runtime.disabledChangeStatus != null &&
+                    runtime.disabledBaselineStatus != null &&
+                    runtime.disabledChangeStatus !== runtime.disabledBaselineStatus
+                  return (
+                    <div className={`inactive-row${changed ? ' has-change' : ''}`} key={id}>
+                      <AppGlyph id={id} size={34} />
+                      <div className="inactive-copy">
+                        <strong>{meta.name}</strong>
+                        <small>{runtime.message || meta.description}</small>
+                        {changed && (
+                          <em className="inactive-change">
+                            状态变化：{statusLabel(runtime.disabledBaselineStatus)} →{' '}
+                            {statusLabel(runtime.disabledChangeStatus)}
+                          </em>
+                        )}
+                      </div>
+                      <button className="btn ghost sm" onClick={() => onOpenSettings('apps', id)}>
+                        设置
+                      </button>
+                      <Switch
+                        checked={false}
+                        onChange={(nextEnabled) => onToggleApp(id, nextEnabled)}
+                        label={`启用 ${meta.name}`}
+                      />
+                    </div>
+                  )
+                })
+              ) : (
+                <div className="inactive-empty">所有程序都已启用</div>
+              )}
+            </div>
+
+            <div className="modal-actions inactive-modal-actions">
+              <button className="btn ghost" onClick={() => setShowInactiveModal(false)}>
+                关闭
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

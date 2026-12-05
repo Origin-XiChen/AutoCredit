@@ -54,6 +54,14 @@ pub fn start(app: AppHandle) {
             *guard = Some((local_date_key(), immediate));
         }
     }
+    let disabled_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        loop {
+            probe_disabled(&disabled_handle).await;
+            tokio::time::sleep(Duration::from_secs(15 * 60)).await;
+        }
+    });
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(3)).await;
         probe_all(&app, None).await;
@@ -191,6 +199,48 @@ pub async fn tick(app: &AppHandle) {
     }
     if popup_flow {
         crate::popup::finish(app, build_popup_result(results)).await;
+    }
+    emit_state(app);
+}
+
+/// 仅刷新已关闭程序的签到状态：更新状态但不触发任何签到或弹窗。
+pub async fn probe_disabled(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let _guard = state.scheduler_lock.lock().await;
+    roll_date(app);
+
+    // 离线时不探测，避免把网络失败误判成签到状态变化。
+    let online = state
+        .network_online
+        .load(std::sync::atomic::Ordering::Relaxed);
+    let checked = state
+        .network_checked_at
+        .lock()
+        .map(|value| value.is_some())
+        .unwrap_or(false);
+    if !online || !checked {
+        return;
+    }
+
+    let config = current_config(app);
+    let targets = visible_app_ids(&config.settings)
+        .into_iter()
+        .filter(|id| {
+            config
+                .apps
+                .get(id)
+                .map(|app| !app.enabled)
+                .unwrap_or(false)
+        })
+        .collect::<Vec<_>>();
+    if targets.is_empty() {
+        return;
+    }
+
+    for id in targets {
+        let ctx = context_for(app, id);
+        let result = checkin::adapter_for(id).probe(ctx).await;
+        apply_probe(app, id, result);
     }
     emit_state(app);
 }

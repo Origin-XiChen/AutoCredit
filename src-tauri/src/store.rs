@@ -70,16 +70,61 @@ impl Store {
     pub fn update_app(&mut self, id: AppId, patch: Value) {
         if let Ok(patch) = serde_json::from_value::<AppConfigPatch>(patch) {
             if let Some(app) = self.config.apps.get_mut(&id) {
+                let was_enabled = app.enabled;
                 patch.apply(app);
+                let enabled = app.enabled;
+                if was_enabled != enabled {
+                    if let Some(runtime) = self.config.runtime.get_mut(&id) {
+                        if enabled {
+                            runtime.disabled_baseline_status = None;
+                            runtime.disabled_baseline_message = None;
+                            runtime.disabled_change_status = None;
+                            runtime.disabled_change_message = None;
+                            runtime.disabled_change_at = None;
+                        } else {
+                            runtime.disabled_baseline_status = Some(runtime.status);
+                            runtime.disabled_baseline_message = Some(runtime.message.clone());
+                            runtime.disabled_change_status = None;
+                            runtime.disabled_change_message = None;
+                            runtime.disabled_change_at = None;
+                        }
+                    }
+                }
                 self.save();
             }
         }
     }
 
     pub fn update_runtime(&mut self, id: AppId, patch: AppRuntimePatch) {
+        let enabled = self
+            .config
+            .apps
+            .get(&id)
+            .map(|app| app.enabled)
+            .unwrap_or(false);
         if let Some(runtime) = self.config.runtime.get_mut(&id) {
             patch.apply(runtime);
             runtime.updated_at = Some(now_iso());
+            if !enabled {
+                if runtime.disabled_baseline_status.is_none() {
+                    // 旧配置或默认关闭的程序：第一次探测只建立基线，不算变化。
+                    runtime.disabled_baseline_status = Some(runtime.status);
+                    runtime.disabled_baseline_message = Some(runtime.message.clone());
+                    runtime.disabled_change_status = None;
+                    runtime.disabled_change_message = None;
+                    runtime.disabled_change_at = None;
+                } else if runtime.disabled_baseline_status != Some(runtime.status) {
+                    if runtime.disabled_change_status != Some(runtime.status) {
+                        runtime.disabled_change_at = Some(now_iso());
+                    }
+                    runtime.disabled_change_status = Some(runtime.status);
+                    runtime.disabled_change_message = Some(runtime.message.clone());
+                } else {
+                    runtime.disabled_change_status = None;
+                    runtime.disabled_change_message = None;
+                    runtime.disabled_change_at = None;
+                }
+            }
             self.save();
         }
     }

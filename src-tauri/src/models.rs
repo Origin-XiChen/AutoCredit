@@ -120,6 +120,13 @@ pub struct AppRuntime {
     pub probe_date: Option<String>,
     pub user_label: Option<String>,
     pub updated_at: Option<String>,
+    /// 关闭签到时记录的状态基线，用于发现关闭期间的状态变化。
+    pub disabled_baseline_status: Option<RunStatus>,
+    pub disabled_baseline_message: Option<String>,
+    /// 关闭期间检测到的不同状态；与基线一致时清空。
+    pub disabled_change_status: Option<RunStatus>,
+    pub disabled_change_message: Option<String>,
+    pub disabled_change_at: Option<String>,
 }
 
 impl RunStatus {

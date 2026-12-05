@@ -41,6 +41,13 @@ export interface AppRuntime {
   probeDate?: string
   userLabel?: string
   updatedAt?: string
+  /** 关闭签到时记录的状态基线。 */
+  disabledBaselineStatus?: RunStatus
+  disabledBaselineMessage?: string
+  /** 关闭期间检测到的不同状态。 */
+  disabledChangeStatus?: RunStatus
+  disabledChangeMessage?: string
+  disabledChangeAt?: string
 }
 
 export interface GlobalSettings {
