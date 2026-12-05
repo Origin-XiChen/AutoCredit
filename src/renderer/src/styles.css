@@ -2273,9 +2273,15 @@ a {
   text-align: left;
 }
 
-.update-body {
+.update-stage {
+  position: relative;
   flex: 1;
   min-height: 0;
+  overflow: hidden;
+}
+
+.update-body {
+  height: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2313,26 +2319,61 @@ a {
   border-radius: 9px;
   background: rgba(120, 120, 128, 0.09);
   overflow-y: auto;
+  transition: padding-bottom 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.update-stage.drawer-open .update-notes {
+  padding-bottom: 250px;
+}
+
+.drawer-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.04) 52%, transparent 82%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+
+.drawer-scrim.visible {
+  opacity: 1;
 }
 
 .mirror-drawer {
-  flex: none;
-  max-height: 0;
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  max-height: 232px;
+  padding: 10px 14px 12px;
+  border: 1px solid var(--card-border-strong);
+  border-bottom: none;
+  border-radius: 16px 16px 0 0;
+  background: var(--card);
+  box-shadow:
+    0 -18px 40px rgba(0, 0, 0, 0.16),
+    0 -1px 0 rgba(255, 255, 255, 0.55) inset;
   overflow: hidden;
   opacity: 0;
-  border-top: 1px solid transparent;
+  pointer-events: none;
+  transform: translateY(calc(100% + 18px));
   transition:
-    max-height 0.28s cubic-bezier(0.2, 0.8, 0.2, 1),
-    padding-top 0.28s cubic-bezier(0.2, 0.8, 0.2, 1),
-    opacity 0.2s ease,
-    border-color 0.2s ease;
+    transform 0.32s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.22s ease;
+}
+
+[data-theme='dark'] .mirror-drawer {
+  box-shadow:
+    0 -18px 40px rgba(0, 0, 0, 0.5),
+    0 -1px 0 rgba(255, 255, 255, 0.06) inset;
 }
 
 .mirror-drawer.open {
-  max-height: 230px;
   opacity: 1;
-  padding-top: 10px;
-  border-top-color: var(--card-border);
+  pointer-events: auto;
+  transform: translateY(0);
 }
 
 .mirror-handle {

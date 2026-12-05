@@ -206,6 +206,10 @@ export default function App() {
       : Math.round(updateNotice.progress ?? 0)
 
   const updateNotes = releaseNotes ?? updateNotice?.notes
+  const drawerOpen =
+    updateNotice?.phase === 'available' ||
+    updateNotice?.phase === 'downloading' ||
+    updateNotice?.phase === 'error'
   const updateHint = !updateNotice
     ? ''
     : updateNotice.phase === 'ready'
@@ -465,36 +469,30 @@ export default function App() {
             aria-modal="true"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="update-body">
-              <span className="eyebrow">版本公告</span>
-              <h2>AutoCredit {updateNotice.version}</h2>
-              <p className="update-hint">{updateHint}</p>
-              {(updateNotice.phase === 'downloading' || updateNotice.phase === 'ready') && (
-                <div
-                  className={`update-progress${updateNotice.phase === 'ready' ? ' done' : ''}`}
-                  role="progressbar"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={updateProgress}
-                >
-                  <span style={{ width: `${updateProgress}%` }} />
-                </div>
-              )}
-              {updateNotes && (
-                <div className="update-notes">
-                  <Markdown source={updateNotes} />
-                </div>
-              )}
-            </div>
-            <div
-              className={`mirror-drawer${
-                updateNotice.phase === 'available' ||
-                updateNotice.phase === 'downloading' ||
-                updateNotice.phase === 'error'
-                  ? ' open'
-                  : ''
-              }`}
-            >
+            <div className={`update-stage${drawerOpen ? ' drawer-open' : ''}`}>
+              <div className="update-body">
+                <span className="eyebrow">版本公告</span>
+                <h2>AutoCredit {updateNotice.version}</h2>
+                <p className="update-hint">{updateHint}</p>
+                {(updateNotice.phase === 'downloading' || updateNotice.phase === 'ready') && (
+                  <div
+                    className={`update-progress${updateNotice.phase === 'ready' ? ' done' : ''}`}
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={updateProgress}
+                  >
+                    <span style={{ width: `${updateProgress}%` }} />
+                  </div>
+                )}
+                {updateNotes && (
+                  <div className="update-notes">
+                    <Markdown source={updateNotes} />
+                  </div>
+                )}
+              </div>
+              <div className={`drawer-scrim${drawerOpen ? ' visible' : ''}`} aria-hidden="true" />
+              <div className={`mirror-drawer${drawerOpen ? ' open' : ''}`}>
               <div className="mirror-handle" aria-hidden="true" />
               <div className="mirror-head">
                 <span>下载镜像</span>
@@ -531,6 +529,7 @@ export default function App() {
                 ) : (
                   <div className="mirror-empty">暂时没有可用的镜像，请稍后重试。</div>
                 )}
+              </div>
               </div>
             </div>
             <div className="modal-actions">

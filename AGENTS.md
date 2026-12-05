@@ -23,7 +23,7 @@
 | 项目 | 值 |
 | --- | --- |
 | 名称 | AutoCredit |
-| 当前版本 | **1.3.0**（Tauri 2 正式版）；Electron 1.1.5 为上一代实现，配置与密钥双向兼容 |
+| 当前版本 | **1.3.1**（Tauri 2 正式版）；Electron 1.1.5 为上一代实现，配置与密钥双向兼容 |
 | 平台 | Windows 10 / 11 桌面应用 |
 | 技术栈 | Tauri 2 + Rust + React 19 + TypeScript + tauri-plugin-updater；Electron 45 + electron-vite 代码保留在 `src/main` 供历史/桥接使用 |
 | 仓库 | https://github.com/Origin-XiChen/AutoCredit |
@@ -253,6 +253,7 @@ scripts/installer.mjs           引导器 prepare / dev / build 编排
 | 1.2.13 | 修复 Trae CN 签到提示「当前参与用户太多」：改用 `aha/TinyStorage` 中解密出的真实设备号，并让签到请求携带 `req_source` 与客户端一致 |
 | 1.2.14 | 镜像测速改为与真实下载一致的普通 GET，放宽测速与下载超时，新增 gh-proxy.org 并并行检查镜像；测速未通过的镜像仍可手动尝试 |
 | 1.3.0 | 新增 MiniMax Code 每日签到（读取 `~/.minimax/auth` OAuth 登录态）；仪表盘重做：启用的程序显示卡片，已关闭的程序收进底部折叠区，支持展开后直接启用 |
+| 1.3.1 | 更新窗口镜像抽屉改为浮层：绝对定位上滑、顶部圆角与阴影、公告区不再被挤压；抽屉打开时保留公告底部滚动空间 |
 
 ---
 
