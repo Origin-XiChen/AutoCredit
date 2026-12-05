@@ -2536,99 +2536,124 @@ a {
   border-radius: 9px;
   background: rgba(120, 120, 128, 0.09);
   overflow-y: auto;
-  transition: padding-bottom 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.update-stage.drawer-open .update-notes {
-  padding-bottom: 342px;
+/* 镜像选择行：固定单行高度，纸片从它的上沿向上抽出，覆盖公告不推动布局 */
+.mirror-picker {
+  position: relative;
+  flex: none;
+  margin-top: 10px;
 }
 
-.update-stage.drawer-peek .update-notes {
-  padding-bottom: 58px;
-}
-
-.mirror-drawer {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  z-index: 2;
-  height: min(330px, calc(100% - 12px));
-  padding: 10px 22px 12px;
-  border-top: 1px solid var(--card-border-strong);
-  background: var(--card);
-  overflow: hidden;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(100%);
-  transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-.mirror-drawer.peek {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(calc(100% - 50px));
-}
-
-.mirror-drawer.open {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(0);
-}
-
-.mirror-handle {
-  display: block;
-  width: 34px;
-  height: 4px;
-  margin: 0 auto 8px;
-  padding: 0;
-  border: none;
-  border-radius: 999px;
-  background: rgba(120, 120, 128, 0.25);
-  cursor: pointer;
-}
-
-.mirror-handle:hover {
-  background: rgba(120, 120, 128, 0.42);
-}
-
-.mirror-head-actions {
+.mirror-pick {
   display: flex;
   align-items: center;
-  gap: 10px;
-}
-
-.mirror-collapse {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 0;
-  border: none;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 11px;
+  border: 1px solid var(--card-border-strong);
+  border-radius: 9px;
   background: transparent;
-  color: var(--text-3);
-  font-family: inherit;
-  font-size: 10.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.mirror-collapse:hover {
   color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
-.mirror-collapse svg {
-  transition: transform 0.24s ease;
+.mirror-pick:hover:not(:disabled) {
+  border-color: var(--accent);
 }
 
-.mirror-collapse.open svg {
+.mirror-pick:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.mirror-pick.is-chosen {
+  background: rgba(120, 120, 128, 0.08);
+}
+
+.mirror-pick.is-open {
+  border-color: var(--accent);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.mirror-pick-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.mirror-pick-speed {
+  color: var(--text-3);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.mirror-pick-speed.ok {
+  color: #1f9d4d;
+}
+
+.mirror-pick-speed.bad {
+  color: var(--red);
+}
+
+.mirror-pick-chevron {
+  flex: none;
+  color: var(--text-3);
   transform: rotate(180deg);
+  transition: transform 0.2s ease;
+}
+
+.mirror-pick.is-open .mirror-pick-chevron {
+  transform: none;
+}
+
+/* 镜像纸片：贴着选择行上沿向上抽出，像从横槽里抽纸 */
+.mirror-sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% - 1px);
+  z-index: 6;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--card-border-strong);
+  border-radius: 10px 10px 0 0;
+  background: var(--card);
+  box-shadow: 0 -14px 30px -24px rgba(23, 24, 26, 0.4);
+  animation: mirrorSheet 0.26s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+@keyframes mirrorSheet {
+  from {
+    clip-path: inset(100% 0 0 0);
+    transform: translateY(14px);
+    opacity: 0.6;
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mirror-sheet {
+    animation: none;
+  }
 }
 
 .mirror-scroll {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: calc(100% - 40px);
+  max-height: 46vh;
   overflow-y: auto;
   padding-right: 2px;
 }
@@ -2671,6 +2696,19 @@ a {
 .mirror-row:hover:not(:disabled) {
   background: var(--nav-active);
   border-color: var(--card-border-strong);
+}
+
+.mirror-row.is-active {
+  border-color: var(--accent);
+  background: rgba(0, 122, 255, 0.07);
+}
+
+[data-theme='dark'] .mirror-row.is-active {
+  background: rgba(10, 132, 255, 0.16);
+}
+
+.mirror-row.is-active .mirror-action {
+  color: var(--accent);
 }
 
 .mirror-row:disabled {

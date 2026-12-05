@@ -30,7 +30,9 @@ export default function App() {
   const [updateMirrors, setUpdateMirrors] = useState<UpdateMirror[] | null>(null)
   const [mirrorsBusy, setMirrorsBusy] = useState(false)
   const [releaseNotes, setReleaseNotes] = useState<string | null>(null)
-  const [drawerCollapsed, setDrawerCollapsed] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [selectedMirror, setSelectedMirror] = useState('')
+  const pickerRef = useRef<HTMLDivElement>(null)
   const toastId = useRef(0)
   const dismissedUpdate = useRef<string | null>(null)
 
@@ -127,7 +129,8 @@ export default function App() {
   useEffect(() => {
     const version = updateNotice?.version
     if (!version) return
-    setDrawerCollapsed(false)
+    setPickerOpen(false)
+    setSelectedMirror('')
     let active = true
     setReleaseNotes(null)
     const fetchNotes = window.autoCredit.fetchReleaseNotes
@@ -150,6 +153,7 @@ export default function App() {
     const test = window.autoCredit.testUpdateMirrors
     if (!test) {
       setMirrorsBusy(false)
+      setUpdateMirrors([])
       return
     }
     void test()
@@ -167,6 +171,16 @@ export default function App() {
       setMirrorsBusy(false)
     }
   }, [updateNotice?.version, updateNotice?.phase])
+
+  // 点纸片与选择行之外的地方收起；capture 阶段监听，避免被弹窗的 stopPropagation 吃掉
+  useEffect(() => {
+    if (!pickerOpen) return
+    const onDown = (event: MouseEvent): void => {
+      if (!pickerRef.current?.contains(event.target as Node)) setPickerOpen(false)
+    }
+    document.addEventListener('mousedown', onDown, true)
+    return () => document.removeEventListener('mousedown', onDown, true)
+  }, [pickerOpen])
 
   const notify = (text: string, tone: ToastState['tone'] = 'info'): void => {
     toastId.current += 1
@@ -208,11 +222,11 @@ export default function App() {
       : Math.round(updateNotice.progress ?? 0)
 
   const updateNotes = releaseNotes ?? updateNotice?.notes
-  const drawerAvailable =
+  const pickerVisible =
     updateNotice?.phase === 'available' ||
     updateNotice?.phase === 'downloading' ||
     updateNotice?.phase === 'error'
-  const drawerOpen = drawerAvailable && !drawerCollapsed
+  const chosenMirror = updateMirrors?.find((mirror) => mirror.id === selectedMirror) ?? null
   const updateHint = !updateNotice
     ? ''
     : updateNotice.phase === 'ready'
@@ -223,7 +237,22 @@ export default function App() {
           ? updateNotice.message
           : mirrorsBusy
             ? '正在测试所有镜像的速度…'
-            : '选择下方镜像开始下载；测速未通过的源也可以尝试。'
+            : '选择下载镜像后开始下载；测速未通过的源也可以尝试。'
+  const primaryDisabled =
+    !updateNotice ||
+    updateNotice.phase === 'downloading' ||
+    (updateNotice.phase !== 'ready' && !chosenMirror)
+  const primaryLabel = !updateNotice
+    ? '请选择镜像'
+    : updateNotice.phase === 'ready'
+      ? '立即重启更新'
+      : updateNotice.phase === 'downloading'
+        ? '下载中…'
+        : !chosenMirror
+          ? '请选择镜像'
+          : updateNotice.phase === 'error'
+            ? '重试下载'
+            : '下载更新'
 
   const toggleMaster = async (next: boolean): Promise<void> => {
     setMasterBusy(true)
@@ -472,9 +501,7 @@ export default function App() {
             aria-modal="true"
             onClick={(event) => event.stopPropagation()}
           >
-            <div
-              className={`update-stage${drawerOpen ? ' drawer-open' : drawerAvailable ? ' drawer-peek' : ''}`}
-            >
+            <div className="update-stage">
               <div className="update-body">
                 <span className="eyebrow">版本公告</span>
                 <h2>AutoCredit {updateNotice.version}</h2>
@@ -495,64 +522,78 @@ export default function App() {
                     <Markdown source={updateNotes} />
                   </div>
                 )}
-              </div>
-              <div
-                className={`mirror-drawer${drawerOpen ? ' open' : drawerAvailable ? ' peek' : ''}`}
-              >
-                <button
-                  type="button"
-                  className="mirror-handle"
-                  aria-label={drawerOpen ? '收起下载镜像' : '展开下载镜像'}
-                  aria-expanded={drawerOpen}
-                  onClick={() => setDrawerCollapsed(drawerOpen)}
-                />
-                <div className="mirror-head">
-                  <span>下载镜像</span>
-                  <div className="mirror-head-actions">
+                {pickerVisible && (
+                  <div className="mirror-picker" ref={pickerRef}>
                     <button
                       type="button"
-                      className="btn link"
-                      disabled={mirrorsBusy || updateNotice.phase === 'downloading'}
-                      onClick={() => void retestMirrors()}
+                      className={`mirror-pick${pickerOpen ? ' is-open' : ''}${chosenMirror ? ' is-chosen' : ''}`}
+                      disabled={updateMirrors === null}
+                      aria-expanded={pickerOpen}
+                      onClick={() => setPickerOpen((open) => !open)}
                     >
-                      {mirrorsBusy ? '测速中…' : '重新测速'}
-                    </button>
-                    <button
-                      type="button"
-                      className={`mirror-collapse${drawerOpen ? ' open' : ''}`}
-                      aria-expanded={drawerOpen}
-                      onClick={() => setDrawerCollapsed(drawerOpen)}
-                    >
-                      {drawerOpen ? '收起' : '展开'}
-                      <IconChevron size={12} />
-                    </button>
-                  </div>
-                </div>
-                <div className="mirror-scroll">
-                  {mirrorsBusy && !updateMirrors ? (
-                    <div className="mirror-empty">正在测试所有镜像的速度…</div>
-                  ) : updateMirrors && updateMirrors.length > 0 ? (
-                    updateMirrors.map((mirror) => (
-                      <button
-                        key={mirror.id}
-                        type="button"
-                        className="mirror-row"
-                        disabled={updateNotice.phase === 'downloading'}
-                        onClick={() => downloadFromMirror(mirror)}
-                      >
-                        <span className="mirror-name">{mirror.label}</span>
-                        <span className={`mirror-speed ${mirror.ok ? 'ok' : 'bad'}`}>
-                          {mirror.ok
-                            ? `${Math.round(mirror.speedKbps)} KB/s · ${mirror.latencyMs} ms`
-                            : mirror.error ?? '测速未通过'}
+                      <span className="mirror-pick-name">
+                        {updateMirrors === null
+                          ? '正在测速各下载镜像…'
+                          : chosenMirror
+                            ? chosenMirror.label
+                            : '选择下载镜像'}
+                      </span>
+                      {chosenMirror && (
+                        <span className={`mirror-pick-speed ${chosenMirror.ok ? 'ok' : 'bad'}`}>
+                          {chosenMirror.ok
+                            ? `${Math.round(chosenMirror.speedKbps)} KB/s · ${chosenMirror.latencyMs} ms`
+                            : chosenMirror.error ?? '测速未通过'}
                         </span>
-                        <span className="mirror-action">{mirror.ok ? '下载' : '仍可尝试'}</span>
-                      </button>
-                    ))
-                  ) : (
-                    <div className="mirror-empty">暂时没有可用的镜像，请稍后重试。</div>
-                  )}
-                </div>
+                      )}
+                      <IconChevron size={14} className="mirror-pick-chevron" />
+                    </button>
+                    {pickerOpen && updateMirrors !== null && (
+                      <div className="mirror-sheet" role="listbox" aria-label="选择下载镜像">
+                        <div className="mirror-head">
+                          <span>下载镜像</span>
+                          <button
+                            type="button"
+                            className="btn link"
+                            disabled={mirrorsBusy || updateNotice.phase === 'downloading'}
+                            onClick={() => void retestMirrors()}
+                          >
+                            {mirrorsBusy ? '测速中…' : '重新测速'}
+                          </button>
+                        </div>
+                        <div className="mirror-scroll">
+                          {updateMirrors.length > 0 ? (
+                            updateMirrors.map((mirror) => (
+                              <button
+                                key={mirror.id}
+                                type="button"
+                                role="option"
+                                aria-selected={selectedMirror === mirror.id}
+                                className={`mirror-row${selectedMirror === mirror.id ? ' is-active' : ''}`}
+                                disabled={updateNotice.phase === 'downloading'}
+                                onClick={() => {
+                                  setSelectedMirror(mirror.id)
+                                  setPickerOpen(false)
+                                }}
+                              >
+                                <span className="mirror-name">{mirror.label}</span>
+                                <span className={`mirror-speed ${mirror.ok ? 'ok' : 'bad'}`}>
+                                  {mirror.ok
+                                    ? `${Math.round(mirror.speedKbps)} KB/s · ${mirror.latencyMs} ms`
+                                    : mirror.error ?? '测速未通过'}
+                                </span>
+                                <span className="mirror-action">
+                                  {selectedMirror === mirror.id ? '已选择' : mirror.ok ? '选择' : '仍可尝试'}
+                                </span>
+                              </button>
+                            ))
+                          ) : (
+                            <div className="mirror-empty">暂时没有可用的镜像，请稍后重试。</div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
             <div className="modal-actions">
@@ -561,14 +602,16 @@ export default function App() {
               </button>
               <button
                 className="btn primary"
-                disabled={updateNotice.phase !== 'ready'}
-                onClick={() => void window.autoCredit.installUpdate()}
+                disabled={primaryDisabled}
+                onClick={() => {
+                  if (updateNotice.phase === 'ready') {
+                    void window.autoCredit.installUpdate()
+                  } else if (chosenMirror) {
+                    downloadFromMirror(chosenMirror)
+                  }
+                }}
               >
-                {updateNotice.phase === 'ready'
-                  ? '立即重启更新'
-                  : updateNotice.phase === 'downloading'
-                    ? '下载中…'
-                    : '请选择镜像'}
+                {primaryLabel}
               </button>
             </div>
           </div>
