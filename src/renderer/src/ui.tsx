@@ -63,6 +63,24 @@ export function IconBolt({ size = 16, className }: { size?: number; className?: 
   )
 }
 
+export function IconArchive({ size = 16, className }: { size?: number; className?: string }) {
+  return (
+    <svg width={size} height={size} className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3.5" y="4" width="17" height="4" rx="1.2" />
+      <path d="M5.5 8v10.5A1.5 1.5 0 0 0 7 20h10a1.5 1.5 0 0 0 1.5-1.5V8" />
+      <path d="M10 12.5h4" />
+    </svg>
+  )
+}
+
+export function IconChevron({ size = 16, className }: { size?: number; className?: string }) {
+  return (
+    <svg width={size} height={size} className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  )
+}
+
 export function IconClock({ size = 16, className }: { size?: number; className?: string }) {
   return (
     <svg width={size} height={size} className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -203,6 +221,7 @@ const GLYPHS: Record<AppId, { mark: string; badge?: string }> = {
   qoder: { mark: 'Q' },
   'qoder-cn': { mark: 'Q', badge: 'CN' },
   workbuddy: { mark: 'W' },
+  minimax: { mark: 'M' },
   doubao: { mark: '豆' },
 }
 
@@ -274,6 +293,7 @@ export function nextRunText(id: AppId, state: BootstrapState): string {
 export function checkedInCount(state: BootstrapState): number {
   const today = localDateKey()
   return visibleAppIds(state.settings).filter((id) => {
+    if (!state.apps[id].enabled) return false
     const runtime = state.runtime[id]
     return runtime.lastSuccessDate === today || (runtime.probeDate === today && runtime.todayCheckedIn)
   }).length

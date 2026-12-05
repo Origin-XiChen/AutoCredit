@@ -376,7 +376,7 @@ fn load_config(path: &Path) -> ConfigFile {
 
     for id in APP_ORDER {
         let app = config.apps.entry(id).or_insert_with(|| AppConfig {
-            enabled: id != AppId::Doubao,
+            enabled: !matches!(id, AppId::Doubao | AppId::Minimax),
             ..Default::default()
         });
         // 立即签到依赖独立签到时间，旧配置里的残留状态需要清理。

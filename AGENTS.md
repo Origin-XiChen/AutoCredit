@@ -23,16 +23,16 @@
 | 项目 | 值 |
 | --- | --- |
 | 名称 | AutoCredit |
-| 当前版本 | **1.2.14**（Tauri 2 正式版）；Electron 1.1.5 为上一代实现，配置与密钥双向兼容 |
+| 当前版本 | **1.3.0**（Tauri 2 正式版）；Electron 1.1.5 为上一代实现，配置与密钥双向兼容 |
 | 平台 | Windows 10 / 11 桌面应用 |
 | 技术栈 | Tauri 2 + Rust + React 19 + TypeScript + tauri-plugin-updater；Electron 45 + electron-vite 代码保留在 `src/main` 供历史/桥接使用 |
 | 仓库 | https://github.com/Origin-XiChen/AutoCredit |
 | 分支 | `main`（Tauri 2 正式版）/ `tauri-migration`（迁移记录） |
 | 许可证 | GPL-3.0-only |
 | 安装包产物 | Tauri：`src-tauri/target/release/bundle/nsis/AutoCredit_<version>_x64-setup.exe` + `.sig`；Electron 历史产物：`release/AutoCredit-<version>-Setup.exe`、`.blockmap`、`latest.yml` |
-| 最后更新 | 2026-12-04 |
+| 最后更新 | 2026-12-05 |
 
-产品定位：每天在 **Trae CN、Qoder、Qoder CN、WorkBuddy** 上自动签到并领取积分。豆包为默认隐藏的实验功能，仅在设置中开启开发者模式后可见。
+产品定位：每天在 **Trae CN、Qoder、Qoder CN、WorkBuddy、MiniMax Code** 上自动签到并领取积分。豆包为默认隐藏的实验功能，仅在设置中开启开发者模式后可见。
 
 本项目仅供个人使用，与上述平台及其公司无任何关联。
 
@@ -42,7 +42,7 @@
 
 ### 2.1 产品范围
 
-- 稳定支持：Trae CN、Qoder、Qoder CN、WorkBuddy。
+- 稳定支持：Trae CN、Qoder、Qoder CN、WorkBuddy、MiniMax Code。MiniMax Code 默认关闭，需在仪表盘下方「已关闭的签到」中手动开启。
 - 实验支持：豆包。**默认必须隐藏**，只有 `settings.developerMode === true` 时才显示、才允许启用。
 - 关闭开发者模式时，必须自动停用豆包（`apps.doubao.enabled = false`），并禁止再次启用。
 - Trae 显示名统一为 **Trae CN**；内部 id 仍为 `trae`，不要改 id。
@@ -252,6 +252,7 @@ scripts/installer.mjs           引导器 prepare / dev / build 编排
 | 1.2.12 | 修复开机签到开关不生效：`bootCheckin` 未进入设置补丁导致前后端状态回滚；新增公共「开机联网后立即签到」，对所有已启用程序生效；每程序立即签到仅在开启独立签到时间后可用 |
 | 1.2.13 | 修复 Trae CN 签到提示「当前参与用户太多」：改用 `aha/TinyStorage` 中解密出的真实设备号，并让签到请求携带 `req_source` 与客户端一致 |
 | 1.2.14 | 镜像测速改为与真实下载一致的普通 GET，放宽测速与下载超时，新增 gh-proxy.org 并并行检查镜像；测速未通过的镜像仍可手动尝试 |
+| 1.3.0 | 新增 MiniMax Code 每日签到（读取 `~/.minimax/auth` OAuth 登录态）；仪表盘重做：启用的程序显示卡片，已关闭的程序收进底部折叠区，支持展开后直接启用 |
 
 ---
 
@@ -270,6 +271,7 @@ scripts/installer.mjs           引导器 prepare / dev / build 编排
 - **Tauri 密钥兼容**：Electron `safeStorage` 在 Windows 上是 Chromium `v10`（AES-256-GCM），不是裸 DPAPI；Rust 端必须读取 `Local State` 的 `os_crypt.encrypted_key` 解密，保存时也写回 `v10` 以保持两版互通。
 - **Trae 过期时间字段**：`expiredAt` / `refreshExpiredAt` 实际可能是 ISO 字符串而非毫秒数；Rust 反序列化需同时兼容数字与字符串，否则整个登录态会被判为不存在。
 - **Tauri 窗口尺寸**：主窗口内容区仍是 1120×760；无边框可缩放窗口会多出约 8px 透明拖拽边框，加上界面本身 10px 透明留白，属于预期表现。
+- **MiniMax Code 登录态**：账号 API 读取 `~/.minimax/auth/prod/<cn|io>/mcode-public/auth.json` 中的 OAuth `accessToken`（`mmoat_` 前缀），签到接口为 `/minimax-cloud/api/v1/signin/status` 与 `/claim`，必须携带 IANA `timezone_id`；令牌约 1 小时有效，过期后应提示用户打开 MiniMax Code 刷新，不要自行轮换 refresh token。
 - **Tauri 更新发布**：GitHub Release 需额外提供 Tauri 的 `latest.json` 与 `.sig`，与 Electron 的 `latest.yml` / `.blockmap` 不能混用。
 
 ---

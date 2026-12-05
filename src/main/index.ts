@@ -11,6 +11,7 @@ import type {
   SavePatResult,
 } from '@shared/types'
 import { DoubaoAdapter } from './checkin/doubao'
+import { MinimaxAdapter } from './checkin/minimax'
 import { QoderAdapter } from './checkin/qoder'
 import { TraeAdapter } from './checkin/trae'
 import type { Adapter } from './checkin/types'
@@ -95,6 +96,7 @@ function bootstrap(): void {
       qoder: new QoderAdapter('qoder', 'global', deps),
       'qoder-cn': new QoderAdapter('qoder-cn', 'cn', deps),
       workbuddy: new WorkBuddyAdapter(deps),
+      minimax: new MinimaxAdapter(),
       doubao: new DoubaoAdapter(deps),
     }
 

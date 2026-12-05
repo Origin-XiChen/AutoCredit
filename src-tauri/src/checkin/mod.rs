@@ -1,4 +1,5 @@
 pub mod doubao;
+pub mod minimax;
 pub mod paths;
 pub mod qoder;
 pub mod trae;
@@ -91,6 +92,7 @@ pub fn adapter_for(id: AppId) -> Box<dyn Adapter> {
         AppId::Qoder => Box::new(qoder::QoderAdapter::new(AppId::Qoder, qoder::QoderMode::Global)),
         AppId::QoderCn => Box::new(qoder::QoderAdapter::new(AppId::QoderCn, qoder::QoderMode::Cn)),
         AppId::Workbuddy => Box::new(workbuddy::WorkBuddyAdapter::default()),
+        AppId::Minimax => Box::new(minimax::MinimaxAdapter),
         AppId::Doubao => Box::new(doubao::DoubaoAdapter),
     }
 }

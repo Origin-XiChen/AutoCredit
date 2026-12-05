@@ -1,6 +1,6 @@
 import type { AppId, AppMeta, ConfigFile, GlobalSettings } from './types'
 
-export const APP_ORDER: AppId[] = ['trae', 'qoder', 'qoder-cn', 'workbuddy', 'doubao']
+export const APP_ORDER: AppId[] = ['trae', 'qoder', 'qoder-cn', 'workbuddy', 'minimax', 'doubao']
 
 /** 豆包属于实验功能，只在设置中开启开发者模式后才出现。 */
 export function visibleAppIds(settings: { developerMode: boolean }): AppId[] {
@@ -48,6 +48,15 @@ export const APP_META: Record<AppId, AppMeta> = {
     accountHint: '自动读取本机 WorkBuddy 客户端登录态',
     note: '仅中国版（codebuddy.cn）有每日签到，国际版无需签到',
   },
+  minimax: {
+    id: 'minimax',
+    name: 'MiniMax Code',
+    fullName: 'MiniMax Code',
+    description: '读取本机 MiniMax Code 登录态，自动领取每日签到积分',
+    autoAuth: true,
+    accountHint: '自动读取本机 MiniMax Code 客户端登录态',
+    note: '每日 400 积分，连续第 4/7 天为 1000 积分；签到按本地时区计算',
+  },
   doubao: {
     id: 'doubao',
     name: '豆包',
@@ -81,6 +90,7 @@ export const DEFAULT_CONFIG: Omit<ConfigFile, 'machineId' | 'createdAt'> = {
     qoder: { enabled: true, useCustomTime: false, time: '10:10', bootCheckin: false },
     'qoder-cn': { enabled: true, useCustomTime: false, time: '10:10', bootCheckin: false },
     workbuddy: { enabled: true, useCustomTime: false, time: '10:10', bootCheckin: false },
+    minimax: { enabled: false, useCustomTime: false, time: '10:10', bootCheckin: false },
     doubao: { enabled: false, useCustomTime: false, time: '10:10', bootCheckin: false },
   },
   runtime: {
@@ -88,6 +98,7 @@ export const DEFAULT_CONFIG: Omit<ConfigFile, 'machineId' | 'createdAt'> = {
     qoder: { status: 'idle', message: '等待签到', attempts: 0 },
     'qoder-cn': { status: 'idle', message: '等待签到', attempts: 0 },
     workbuddy: { status: 'idle', message: '等待签到', attempts: 0 },
+    minimax: { status: 'idle', message: '等待签到', attempts: 0 },
     doubao: { status: 'idle', message: '等待签到', attempts: 0 },
   },
 }

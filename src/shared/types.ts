@@ -1,4 +1,4 @@
-export type AppId = 'trae' | 'qoder' | 'qoder-cn' | 'workbuddy' | 'doubao'
+export type AppId = 'trae' | 'qoder' | 'qoder-cn' | 'workbuddy' | 'minimax' | 'doubao'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 

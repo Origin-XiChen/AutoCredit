@@ -559,7 +559,7 @@ export default function SettingsPage({
           <div className="inline-note info-note">
             <IconShield size={18} />
             <span>
-              主开关开启后，只会签到下面已启用的程序。Trae CN 与 WorkBuddy 自动读取本机客户端登录态；Qoder 需要一次性保存个人访问令牌。
+              主开关开启后，只会签到下面已启用的程序。Trae CN、WorkBuddy 与 MiniMax Code 自动读取本机客户端登录态；Qoder 需要一次性保存个人访问令牌。
             </span>
           </div>
 

@@ -3,11 +3,12 @@ use serde::{Deserialize, Serialize};
 
 pub const POPUP_SECONDS: u64 = 10;
 
-pub const APP_ORDER: [AppId; 5] = [
+pub const APP_ORDER: [AppId; 6] = [
     AppId::Trae,
     AppId::Qoder,
     AppId::QoderCn,
     AppId::Workbuddy,
+    AppId::Minimax,
     AppId::Doubao,
 ];
 
@@ -18,6 +19,7 @@ pub enum AppId {
     Qoder,
     QoderCn,
     Workbuddy,
+    Minimax,
     Doubao,
 }
 
@@ -28,6 +30,7 @@ impl AppId {
             AppId::Qoder => "qoder",
             AppId::QoderCn => "qoder-cn",
             AppId::Workbuddy => "workbuddy",
+            AppId::Minimax => "minimax",
             AppId::Doubao => "doubao",
         }
     }
@@ -187,7 +190,7 @@ impl Default for ConfigFile {
             apps.insert(
                 id,
                 AppConfig {
-                    enabled: id != AppId::Doubao,
+                    enabled: !matches!(id, AppId::Doubao | AppId::Minimax),
                     ..Default::default()
                 },
             );
@@ -265,6 +268,17 @@ pub fn app_meta(id: AppId) -> AppMeta {
             pat_url: None,
             account_hint: "自动读取本机 WorkBuddy 客户端登录态",
             note: Some("仅中国版（codebuddy.cn）有每日签到，国际版无需签到"),
+            checkin_reset_hour: None,
+        },
+        AppId::Minimax => AppMeta {
+            id,
+            name: "MiniMax Code",
+            full_name: "MiniMax Code",
+            description: "读取本机 MiniMax Code 登录态，自动领取每日签到积分",
+            auto_auth: true,
+            pat_url: None,
+            account_hint: "自动读取本机 MiniMax Code 客户端登录态",
+            note: Some("每日 400 积分，连续第 4/7 天为 1000 积分；签到按本地时区计算"),
             checkin_reset_hour: None,
         },
         AppId::Doubao => AppMeta {
