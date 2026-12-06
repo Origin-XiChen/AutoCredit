@@ -55,7 +55,7 @@ function setStatus(kind: 'running' | 'success' | 'error' | 'hidden', message = '
 
 async function init(): Promise<void> {
   const info = await invoke<AppInfo>('app_info')
-  versionText.textContent = `v${info.version} · 每日自动签到`
+  versionText.textContent = '每日自动签到'
   installPath = info.defaultPath
   pathInput.value = installPath
   pathInput.title = installPath

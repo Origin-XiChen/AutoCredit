@@ -723,13 +723,13 @@ export default function SettingsPage({
             <span className="about-logo">AC</span>
             <div>
               <h2>AutoCredit</h2>
-              <p>Trae CN · Qoder · Qoder CN · WorkBuddy 每日静默签到</p>
+              <p>Trae CN · Qoder · Qoder CN · WorkBuddy · MiniMax Code 每日自动签到</p>
               <span className="about-version">版本 {state.version} · {state.isPackaged ? '正式版' : '开发版'}</span>
             </div>
           </div>
 
           <Section title="更新" description="程序启动时会自动检查 GitHub 上的新版本。你也可以点击下面的按钮，或右键托盘图标随时检查。">
-            <Row title="检查更新" description={`当前版本 ${state.version}，发现新版本后会在后台下载并提示重启安装。`}>
+            <Row title="检查更新" description={`当前版本 ${state.version}；发现新版本后会打开更新窗口，选择镜像下载并校验签名。`}>
               <button className="btn ghost sm" onClick={() => void checkUpdates()} disabled={checkingUpdate}>
                 <IconRefresh className={checkingUpdate ? 'spin' : undefined} />
                 {checkingUpdate ? '检查中…' : '检查更新'}
@@ -788,12 +788,12 @@ export default function SettingsPage({
           <Section title="工作方式">
             <div className="about-text">
               <p>
-                AutoCredit 在后台读取系统时间，到达设定时间后弹出 10 秒倒计时提醒；期间未取消则依次为已启用的程序领取签到积分。
-                如果电脑休眠、锁屏或处于全屏应用，会在恢复后立即静默补签。
+                AutoCredit 在后台读取系统时间，到达设定时间后按设置弹出 10 秒倒计时提醒；期间未取消则依次为已启用的程序领取签到积分。
+                全屏应用运行时不会弹出倒计时，会直接静默签到；休眠、锁屏恢复后会立即补签。登录态失效或配置缺失时会单独弹出处理提醒。
               </p>
               <p>
-                Trae CN 与 WorkBuddy 使用本机客户端保存的登录态自动完成签到；Qoder 与 Qoder CN 使用你在设置中保存的个人访问令牌。
-                所有令牌只保存在本机，并使用系统安全存储加密。
+                Trae CN、WorkBuddy 与 MiniMax Code 使用本机客户端保存的登录态自动完成签到；Qoder 与 Qoder CN 使用你在设置中保存的个人访问令牌。
+                所有令牌只保存在本机；Qoder 令牌使用系统安全存储（DPAPI）加密，其他程序直接读取客户端登录态。
               </p>
             </div>
           </Section>

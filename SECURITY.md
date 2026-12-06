@@ -16,11 +16,11 @@ AutoCredit 为个人项目，仅对当前主分支的最新代码提供安全修
 
 ## 数据处理
 
-- Trae 与 WorkBuddy 直接读取本机已有的登录状态，不额外保存凭据
-- Qoder / Qoder CN 的个人访问令牌通过 Electron `safeStorage` 使用 Windows DPAPI 加密后保存在本机
-- 除签到所需的平台接口外，程序不会向其他服务器发送数据
+- Trae CN、WorkBuddy 与 MiniMax Code 直接读取本机已有的登录状态，不额外保存凭据
+- Qoder / Qoder CN 的个人访问令牌通过 Windows DPAPI 加密后保存在本机，并兼容 Electron `safeStorage` 的 Chromium `v10` 格式
+- 除签到所需的平台接口、GitHub Release 更新检查与镜像下载外，程序不会向其他服务器发送数据
 - 日志与配置仅保存在本机用户数据目录，日志中不包含令牌
-- 程序不包含自动更新、遥测或崩溃上报
+- 程序包含基于 GitHub Releases 的更新检查，不包含遥测、崩溃上报或行为统计；更新包在安装前会校验 Tauri 更新签名
 
 ## 敏感信息
 

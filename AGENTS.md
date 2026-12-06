@@ -23,14 +23,14 @@
 | 项目 | 值 |
 | --- | --- |
 | 名称 | AutoCredit |
-| 当前版本 | **1.3.5**（Tauri 2 正式版）；Electron 1.1.5 为上一代实现，配置与密钥双向兼容 |
+| 当前版本 | **1.3.6**（Tauri 2 正式版）；Electron 1.1.5 为上一代实现，配置与密钥双向兼容 |
 | 平台 | Windows 10 / 11 桌面应用 |
 | 技术栈 | Tauri 2 + Rust + React 19 + TypeScript + tauri-plugin-updater；Electron 45 + electron-vite 代码保留在 `src/main` 供历史/桥接使用 |
 | 仓库 | https://github.com/Origin-XiChen/AutoCredit |
 | 分支 | `main`（Tauri 2 正式版）/ `tauri-migration`（迁移记录） |
 | 许可证 | GPL-3.0-only |
 | 安装包产物 | Tauri：`src-tauri/target/release/bundle/nsis/AutoCredit_<version>_x64-setup.exe` + `.sig`；Electron 历史产物：`release/AutoCredit-<version>-Setup.exe`、`.blockmap`、`latest.yml` |
-| 最后更新 | 2026-12-05 |
+| 最后更新 | 2026-12-06 |
 
 产品定位：每天在 **Trae CN、Qoder、Qoder CN、WorkBuddy、MiniMax Code** 上自动签到并领取积分。豆包为默认隐藏的实验功能，仅在设置中开启开发者模式后可见。
 
@@ -58,21 +58,26 @@
   - 失败重试次数按签到日结算，10:00 前失败不消耗当天次数。
   - 其他程序 `checkinResetHour = 0`（自然日）。
 - 同一天同一程序只成功签到一次；失败按调度器的间隔重试。
-- 签到前右下角倒计时弹窗可取消；全屏应用运行时自动跳过。
+- 签到前右下角倒计时弹窗可取消；全屏应用运行时自动跳过。该规则只适用于签到倒计时，登录失效 / 配置缺失等需要手动处理的提醒不受影响。
 
 ### 2.3 界面与弹窗
 
 - 整体风格：极简、扁平、克制；禁止玻璃拟态、渐变、重阴影、花哨装饰。
-- 顶部栏和侧边栏是悬浮卡片，内容区是平面面板，不要给内容区再加卡片外框。
+- 顶部栏与侧边栏使用卡片底色与细分隔线，内容区是平面面板，不要给内容区再加卡片外框。
 - 窗口的最小化、最大化、还原、拖动、缩放动画必须平滑。
-- 右下角签到弹窗：
+- 右下角签到倒计时弹窗：
   - 必须是纯圆角矩形，无图标、无彩色背景、无边框、无重阴影。
   - 淡入淡出动画，禁止瞬间显示/隐藏。
   - 位置：距屏幕右侧 **18px**，距任务栏 **24px**，确保四角完整可见。
   - 高度随程序数量动态变化，不得留固定空白。
   - 卡片必须使用 `box-sizing: border-box`，防止 padding 导致底部圆角被裁切。
   - 倒计时结束后弹窗不关闭：右侧圆环转为黄色 + 三个跳动点表示签到中；全部成功或已签到后转为绿色勾，失败转红色 ×，停留约 1.1 秒再淡出关闭。
-  - 设置中的 `showCheckinPopup` 必须能关闭该提醒；关闭后定时签到直接静默执行，不再创建弹窗窗口。
+  - 设置中的 `showCheckinPopup` 只能关闭上述签到倒计时提醒；关闭后定时签到直接静默执行，不再创建倒计时窗口。
+- 右下角「需要手动处理」提醒：
+  - 已启用的可见程序进入 `needs-auth` / `needs-setup` 时弹出，列出程序与原因，可直达对应程序的设置行。
+  - 必须绕过 `showCheckinPopup` 与全屏静默策略；不得新增开关关闭该提醒。
+  - 多个程序同时需要处理时合并到同一个窗口；同一状态恢复前不重复弹，状态恢复后自动关闭。
+  - 已关闭的程序不弹该提醒，其状态仍通过总览的「已关闭」按钮与跑马灯展示。
 - 更新反馈必须使用应用内状态条/弹窗，不要再用系统 `dialog.showMessageBox`。
 
 ### 2.4 启动、托盘与卸载
@@ -86,16 +91,16 @@
 
 ### 2.5 更新
 
-- 必须保留 GitHub Releases 自动更新（electron-updater）。
+- 必须保留 GitHub Releases 自动更新（tauri-plugin-updater）。
 - 设置 → 关于提供「检查更新」按钮；结果显示在应用内状态条。
 - 设置 → 关于提供「接收 dev 版本」开关；开启后 `allowPrerelease = true`。
-- 新版本下载完成后显示应用内弹窗，提供「稍后 / 立即重启」，不再弹系统对话框。
+- 发现新版本后打开应用内更新窗口：渲染完整公告，并行测速全部镜像；用户选择镜像后下载全量安装包，签名校验通过后提示重启安装。
 - 后台自动检查失败不得打断用户；只有手动检查才显示失败信息。
 - 发布必须是正式版（`isPrerelease = false`），并设为 Latest。
 
 ### 2.6 安全与隐私
 
-- Qoder / Qoder CN 的 PAT 必须用 Electron `safeStorage`（Windows DPAPI）加密保存在本机。
+- Qoder / Qoder CN 的 PAT 必须使用 Windows DPAPI 加密保存在本机，并兼容 Electron `safeStorage` 的 Chromium `v10`（AES-256-GCM）格式。
 - 日志与配置只保存在本机用户数据目录；**任何日志都不得包含令牌、Cookie 或完整登录态**。
 - 不引入遥测、埋点、远程上报；更新检查只访问本项目 GitHub Release。
 - 不要把用户本机的登录态、令牌、路径写入仓库或提交历史。
@@ -132,6 +137,7 @@ src/
       trae.ts               Trae CN 签到（含国际版识别）
       qoder.ts              Qoder / Qoder CN（PAT）
       workbuddy.ts          WorkBuddy（含国际版识别）
+      minimax.ts            MiniMax Code 占位适配器（真实签到仅在 Tauri 后端）
       doubao.ts             豆包实验签到（CDP 调试端口）
   preload/index.ts         contextBridge 暴露 AutoCreditApi
   shared/
@@ -144,6 +150,7 @@ src/
     src/Logs.tsx            日志
     src/ui.tsx              通用组件（AppGlyph、Switch、StatusPill 等）
     src/popup.tsx / .css    右下角签到倒计时弹窗
+    src/attention.tsx / .css 右下角「需要手动处理」提醒窗口
     src/styles.css          全局样式
 ```
 
@@ -156,15 +163,16 @@ src-tauri/                  Tauri 2 主程序后端
   src/logger.rs             内存 + 每日 JSONL 日志、脱敏
   src/scheduler.rs          定时/补签/重试/探测、全屏抑制、弹窗触发
   src/popup.rs              右下角签到弹窗窗口与 10 秒倒计时
+  src/attention.rs          右下角「需要手动处理」提醒窗口与去重
   src/tray.rs               托盘菜单与 tooltip（dev 显示 AutoCredit-dev）
   src/fullscreen.rs         SHQueryUserNotificationState 封装
-  src/checkin/              Rust 适配器（trae / qoder / workbuddy / doubao）
+  src/checkin/              Rust 适配器（trae / qoder / workbuddy / minimax / doubao）
   tauri.conf.json           窗口、更新器、NSIS 品牌素材
   capabilities/default.json 主窗口与弹窗权限
   updater.key(.pub)         更新签名密钥（私钥已被 .gitignore 忽略）
 
 src/renderer/src/tauri-api.ts   Tauri 环境下注入 window.autoCredit（invoke/listen）
-vite.tauri.config.ts            主界面 index.html + popup.html 多入口构建
+vite.tauri.config.ts            主界面与 popup / prompt / attention 多入口构建
 
 installer/                      自绘安装引导器（Tauri）
   index.html / src/             安装窗口 UI（标题栏、立即安装、路径、更多设置）
@@ -181,7 +189,7 @@ scripts/installer.mjs           引导器 prepare / dev / build 编排
 - 主进程通过 `update:status` 推送更新状态；`ui:settings-about` 用于托盘跳转关于页。
 - 渲染层只能通过 `window.autoCredit` 调用主进程能力，不要直接使用 Node API。
 - 程序定位统一走适配器的 `locate()`（设置页「自动搜索」）：`customPath` 表示登录态 / 数据路径，`customExePath` 表示客户端路径；两者留空时自动检测，填写了但不存在时也必须回退到自动检测，不能因路径失效导致签到整体失败。
-- **Tauri 迁移**：渲染层不感知后端差异，`installTauriApi()` 在检测到 `__TAURI_INTERNALS__` 时注入同签名的 `window.autoCredit`；Electron preload 保持不变。
+- **渲染层桥接**：`installTauriApi()` 在检测到 `__TAURI_INTERNALS__` 时注入同签名的 `window.autoCredit`；Electron preload 保留用于历史兼容。
 - Tauri 数据目录默认仍为 `%APPDATA%\AutoCredit`；设置 `AUTOCREDIT_DATA_DIR` 可指向隔离目录用于测试，避免影响正式配置。
 - Tauri 安全存储必须兼容 Electron `safeStorage` 的 Chromium `v10`（AES-256-GCM）格式，密钥来自 `Local State` 的 `os_crypt.encrypted_key`（DPAPI 保护）。
 - Tauri 构建命令：前端 `npm run build:tauri`，开发 `npm run tauri:dev`，安装包 `npm run tauri:build`；签名需设置 `TAURI_SIGNING_PRIVATE_KEY`（`src-tauri/updater.key` 的内容）与空密码。
@@ -198,19 +206,12 @@ scripts/installer.mjs           引导器 prepare / dev / build 编排
 4. 完成前必须运行：
    ```bash
    npm run typecheck
-   npm run build
-   ```
-   Tauri 迁移分支还需运行：
-   ```bash
    npm run build:tauri
    cargo check --manifest-path src-tauri/Cargo.toml
    ```
-   涉及安装包或发布时再运行：
-   ```bash
-   npm run dist
-   npm run tauri:build
-   ```
-5. 尽量实际启动应用验证 UI（开发测试用独立 `--user-data-dir` 和 `-dev` 标识，避免与正式版托盘混淆）。
+   涉及 Electron 历史实现时，再运行 `npm run build`。
+   涉及安装包或发布时，再运行 `npm run tauri:build`（需设置签名环境变量）。
+5. 尽量实际启动应用验证 UI；Tauri 测试用 `AUTOCREDIT_DATA_DIR` 指向隔离目录，避免影响正式配置与托盘实例。
 6. 如改动影响行为或版本，更新本文件的「项目快照」和「版本进度」。
 7. 向用户汇报：改了什么、验证了什么、未验证什么、是否已提交/发布。
 
@@ -219,17 +220,18 @@ scripts/installer.mjs           引导器 prepare / dev / build 编排
 ## 5. 发布 checklist（必须逐项完成）
 
 - [ ] 用户明确要求发布。
-- [ ] `package.json` 版本号已提升，`package-lock.json` 一致。
-- [ ] `npm run typecheck` 通过。
-- [ ] `npm run dist` 成功，`release/` 中生成 `AutoCredit-<version>-Setup.exe`、`.blockmap`、`latest.yml`。
+- [ ] `package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 版本一致，`Cargo.lock` 随构建更新。
+- [ ] `npm run typecheck`、`npm run build:tauri`、`cargo check --manifest-path src-tauri/Cargo.toml` 通过。
+- [ ] 设置 `TAURI_SIGNING_PRIVATE_KEY`（`src-tauri/updater.key` 内容）与空密码，`npm run tauri:build` 成功，生成 `AutoCredit_<version>_x64-setup.exe` 与 `.sig`。
 - [ ] 已实际验证关键界面或签到流程；无法验证的部分已如实说明。
 - [ ] 已更新本文件的「当前版本」「最后更新」「版本进度」。
 - [ ] 只暂存本次相关文件，确认没有临时脚本、日志、截图、用户数据。
 - [ ] 提交作者只有 XiChen / DeepSeek，提交信息聚焦本次变更。
 - [ ] 已推送 `main`，且没有 force push。
+- [ ] 生成包含版本号、完整 Markdown notes、`pub_date`、签名与 Windows 安装包 URL 的 `latest.json`。
 - [ ] GitHub Release 使用 `v<version>` 标签，正式版，设为 Latest。
-- [ ] Release 附件包含安装包、`.blockmap`、`latest.yml` 三项。
-- [ ] 发布后核对 Release 资产与 Latest 状态，并向用户汇报链接。
+- [ ] Release 附件包含安装包、`.sig`、`latest.json` 三项。
+- [ ] 发布后核对 `releases/latest/download/latest.json` 的版本、签名与公告，并核对资产 SHA-256。
 
 ---
 
@@ -258,6 +260,7 @@ scripts/installer.mjs           引导器 prepare / dev / build 编排
 | 1.3.3 | 更新镜像抽屉改为直接覆盖内容的纸片样式，移除遮罩与阴影；支持收起为底部标题条并随时展开 |
 | 1.3.4 | 参考 Novelist 1.7.16：镜像选择改为贴着选择行上沿向上抽出的纸片（clip-path 揭示 + 轻微上移），选中后自动收起并在行内显示镜像与速度；点外部或再点选择行收起 |
 | 1.3.5 | 新增「需要手动处理」提醒窗口：已启用程序进入 NeedsAuth/NeedsSetup 时右下角弹出，列出程序与原因，可直达设置；不受签到提醒开关与全屏静默影响，状态恢复前不重复弹 |
+| 1.3.6 | 仓库与界面文案维护：README / SECURITY / AGENTS 同步 MiniMax Code、Tauri 更新流程与特殊提醒策略；修正关于页更新说明与工作方式描述；安装器不再显示会误导的自身版本号 |
 
 ---
 
@@ -271,6 +274,7 @@ scripts/installer.mjs           引导器 prepare / dev / build 编排
 - **Qoder 10:00 刷新**：10:00 前的签到属于前一天，所有完成状态与重试计数必须按签到日计算。
 - **国际版无签到**：Trae 国际版（trae.ai）与 WorkBuddy 国际版都不应调用签到接口，只提示并标记不可用。
 - **更新弹窗风格**：用户明确要求应用内自绘弹窗，不要再恢复系统原生对话框。
+- **需要手动处理的提醒不可关闭**：登录态失效 / 配置缺失提醒必须绕过 `showCheckinPopup` 与全屏静默，且只针对已启用程序；不要把该提醒并入签到倒计时开关。
 - **提交署名**：历史要求提交中只出现 XiChen 和 DeepSeek，不要添加其他 AI 工具标识。
 - **跨电脑路径差异**：Trae / WorkBuddy / 豆包可能安装在非默认目录，登录态目录也可能被改名或重定向；自动搜索必须覆盖常见目录并允许用户在设置中手动填写 `customPath` / `customExePath`，且无效自定义路径要自动回退。
 - **Tauri 密钥兼容**：Electron `safeStorage` 在 Windows 上是 Chromium `v10`（AES-256-GCM），不是裸 DPAPI；Rust 端必须读取 `Local State` 的 `os_crypt.encrypted_key` 解密，保存时也写回 `v10` 以保持两版互通。
