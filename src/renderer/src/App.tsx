@@ -99,12 +99,18 @@ export default function App() {
       setPage('settings')
       setSettingsTab('about')
     })
+    const offAttention = window.autoCredit.onAttentionFocus?.((payload) => {
+      setSettingsTab('apps')
+      setFocusApp(payload.appId)
+      setPage('settings')
+    })
     return () => {
       active = false
       offState()
       offLog()
       offUpdate()
       offAbout()
+      offAttention?.()
     }
   }, [])
 

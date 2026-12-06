@@ -146,6 +146,18 @@ export interface PopupPhasePayload {
   result?: PopupResult
 }
 
+/** 需要用户手动处理的程序（登录态失效、配置缺失等）。 */
+export interface AttentionApp {
+  id: AppId
+  name: string
+  status: RunStatus
+  message: string
+}
+
+export interface AttentionData {
+  apps: AttentionApp[]
+}
+
 export interface DetectResult {
   ok: boolean
   message: string
@@ -226,6 +238,11 @@ export interface AutoCreditApi {
   onPopupDismiss(callback: () => void): () => void
   onPopupPhase?(callback: (payload: PopupPhasePayload) => void): () => void
   popupCancel(): void
+  getAttentionData?(): Promise<AttentionData | null>
+  onAttentionUpdate?(callback: (data: AttentionData) => void): () => void
+  attentionDismiss?(): Promise<void>
+  attentionOpen?(id: AppId): Promise<void>
+  onAttentionFocus?(callback: (payload: { appId: AppId }) => void): () => void
   answerDoubaoRestart?(accept: boolean): void
   openExternal(url: string): Promise<void>
   openPath(path: string): Promise<void>

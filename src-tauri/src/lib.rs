@@ -1,3 +1,4 @@
+mod attention;
 mod checkin;
 mod commands;
 mod fullscreen;
@@ -133,6 +134,9 @@ pub fn run() {
             commands::popup_data,
             commands::popup_cancel,
             commands::doubao_restart_answer,
+            commands::attention_data,
+            commands::attention_dismiss,
+            commands::attention_open,
             commands::open_external,
             commands::open_path,
             commands::window_minimize,

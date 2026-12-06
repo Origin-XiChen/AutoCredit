@@ -458,7 +458,7 @@ export default function SettingsPage({
             </Row>
             <Row
               title="签到提醒窗口"
-              description="签到前在屏幕右下角显示 10 秒倒计时，可取消本次签到；关闭后将直接静默签到。"
+              description="签到前在屏幕右下角显示 10 秒倒计时，可取消本次签到；关闭后直接静默签到。登录失效、配置缺失等需要手动处理的提醒始终显示，不受此开关影响。"
             >
               <Switch
                 checked={settings.showCheckinPopup}

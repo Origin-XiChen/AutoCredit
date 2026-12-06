@@ -21,7 +21,8 @@ export default defineConfig({
       input: {
         index: resolve('src/renderer/index.html'),
         popup: resolve('src/renderer/popup.html'),
-        prompt: resolve('src/renderer/prompt.html')
+        prompt: resolve('src/renderer/prompt.html'),
+        attention: resolve('src/renderer/attention.html')
       }
     }
   }

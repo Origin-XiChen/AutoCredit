@@ -113,6 +113,7 @@ pub async fn tick(app: &AppHandle) {
         }
         ready.push(id);
     }
+    crate::attention::sync(app);
     emit_state(app);
     if ready.is_empty() {
         return;
@@ -333,6 +334,7 @@ pub async fn run_now(app: &AppHandle, ids: Option<Vec<AppId>>) {
         }
         execute(app, id).await;
     }
+    crate::attention::sync(app);
     emit_state(app);
 }
 
@@ -367,6 +369,11 @@ async fn execute(app: &AppHandle, id: AppId) -> Outcome {
 }
 
 fn apply_outcome(app: &AppHandle, id: AppId, outcome: Outcome, attempts: u32) {
+    apply_outcome_inner(app, id, outcome, attempts);
+    crate::attention::sync(app);
+}
+
+fn apply_outcome_inner(app: &AppHandle, id: AppId, outcome: Outcome, attempts: u32) {
     let state = app.state::<AppState>();
     let name = app_meta(id).name;
     let today = date_key(id);
@@ -482,6 +489,11 @@ fn apply_outcome(app: &AppHandle, id: AppId, outcome: Outcome, attempts: u32) {
 }
 
 fn apply_probe(app: &AppHandle, id: AppId, probe: ProbeResult) {
+    apply_probe_inner(app, id, probe);
+    crate::attention::sync(app);
+}
+
+fn apply_probe_inner(app: &AppHandle, id: AppId, probe: ProbeResult) {
     let state = app.state::<AppState>();
     let name = app_meta(id).name;
     let today = date_key(id);

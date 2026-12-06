@@ -8,6 +8,7 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
 
+use crate::attention::AttentionData;
 use crate::checkin::{adapter_for, AdapterContext};
 use crate::models::{
     app_meta, now_iso, visible_app_ids, AppConfig, AppId, BootstrapState, DetectResult,
@@ -82,6 +83,7 @@ pub async fn settings_update(app: AppHandle, patch: Value) {
     state.logger.info("设置已更新");
     crate::tray::refresh(&app);
     emit_state(&app);
+    crate::attention::sync(&app);
     if master_enabled != Some(false) {
         tauri::async_runtime::spawn(async move {
             scheduler::tick(&app).await;
@@ -134,6 +136,7 @@ pub async fn app_update(app: AppHandle, id: String, patch: Value) {
             id,
         );
     }
+    crate::attention::sync(&app);
     emit_state(&app);
 }
 
@@ -225,6 +228,7 @@ pub async fn pat_save(app: AppHandle, id: String, pat: String) -> SavePatResult 
     emit_state(&app);
 
     if ok {
+        crate::attention::sync(&app);
         let app_handle = app.clone();
         tauri::async_runtime::spawn(async move {
             scheduler::probe_all(&app_handle, Some(vec![id])).await;
@@ -300,6 +304,7 @@ pub async fn app_detect(app: AppHandle, id: String) -> DetectResult {
         );
     }
     emit_state(&app);
+    crate::attention::sync(&app);
     result
 }
 
@@ -401,6 +406,23 @@ pub fn doubao_restart_answer(app: AppHandle, accept: bool) {
 #[tauri::command]
 pub fn popup_cancel(app: AppHandle) {
     app.state::<AppState>().popup.cancel();
+}
+
+#[tauri::command]
+pub fn attention_data(app: AppHandle) -> Option<AttentionData> {
+    app.state::<AppState>().attention.data()
+}
+
+#[tauri::command]
+pub fn attention_dismiss(app: AppHandle) {
+    crate::attention::dismiss(&app);
+}
+
+#[tauri::command]
+pub fn attention_open(app: AppHandle, id: String) {
+    if let Some(id) = AppId::parse(&id) {
+        crate::attention::open_app(&app, id);
+    }
 }
 
 #[tauri::command]

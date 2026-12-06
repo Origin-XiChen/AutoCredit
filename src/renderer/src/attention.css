@@ -1,0 +1,250 @@
+:root {
+  color-scheme: light dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: transparent;
+  overflow: hidden;
+  user-select: none;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Segoe UI Variable',
+    'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.attention-card {
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 14px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  background: #ffffff;
+  color: #1d1d1f;
+  animation: attentionIn 0.2s ease-out;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+@media (prefers-color-scheme: dark) {
+  .attention-card {
+    border-color: rgba(255, 255, 255, 0.1);
+    background: #1c1c1f;
+    color: #f5f5f7;
+  }
+}
+
+.attention-card.closing {
+  opacity: 0;
+  transform: scale(0.96);
+}
+
+.attention-head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.attention-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: rgba(255, 159, 10, 0.14);
+  color: #b26a00;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+@media (prefers-color-scheme: dark) {
+  .attention-mark {
+    background: rgba(255, 159, 10, 0.18);
+    color: #ffb340;
+  }
+}
+
+.attention-title {
+  min-width: 0;
+}
+
+.attention-title h1 {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.35;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.attention-title p {
+  margin: 3px 0 0;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: rgba(60, 60, 67, 0.56);
+}
+
+@media (prefers-color-scheme: dark) {
+  .attention-title p {
+    color: rgba(235, 235, 245, 0.54);
+  }
+}
+
+.attention-list {
+  flex: 1;
+  min-height: 0;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.attention-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  border-top: 1px solid rgba(60, 60, 67, 0.1);
+}
+
+.attention-list li:first-child {
+  padding-top: 2px;
+  border-top: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .attention-list li {
+    border-top-color: rgba(255, 255, 255, 0.09);
+  }
+}
+
+.attention-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.attention-copy strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.attention-copy small {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: rgba(60, 60, 67, 0.6);
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-color-scheme: dark) {
+  .attention-copy small {
+    color: rgba(235, 235, 245, 0.55);
+  }
+}
+
+.attention-open {
+  flex: none;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid rgba(0, 122, 255, 0.28);
+  border-radius: 7px;
+  background: rgba(0, 122, 255, 0.08);
+  color: #007aff;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.attention-open:hover {
+  border-color: rgba(0, 122, 255, 0.48);
+  background: rgba(0, 122, 255, 0.14);
+}
+
+@media (prefers-color-scheme: dark) {
+  .attention-open {
+    border-color: rgba(10, 132, 255, 0.4);
+    background: rgba(10, 132, 255, 0.16);
+    color: #6cb4ff;
+  }
+
+  .attention-open:hover {
+    border-color: rgba(10, 132, 255, 0.6);
+    background: rgba(10, 132, 255, 0.24);
+  }
+}
+
+.attention-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(60, 60, 67, 0.1);
+}
+
+@media (prefers-color-scheme: dark) {
+  .attention-footer {
+    border-top-color: rgba(255, 255, 255, 0.09);
+  }
+}
+
+.attention-footer span {
+  font-size: 10px;
+  color: rgba(60, 60, 67, 0.5);
+}
+
+@media (prefers-color-scheme: dark) {
+  .attention-footer span {
+    color: rgba(235, 235, 245, 0.45);
+  }
+}
+
+.attention-later {
+  padding: 4px 2px;
+  border: none;
+  background: transparent;
+  color: rgba(60, 60, 67, 0.72);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.attention-later:hover {
+  color: #1d1d1f;
+}
+
+@media (prefers-color-scheme: dark) {
+  .attention-later {
+    color: rgba(235, 235, 245, 0.7);
+  }
+
+  .attention-later:hover {
+    color: #f5f5f7;
+  }
+}
+
+@keyframes attentionIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
