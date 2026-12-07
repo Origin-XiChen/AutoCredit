@@ -167,6 +167,7 @@ impl Store {
             };
             let checkin_day = checkin_date_key(reset_hour);
             let runtime = self.config.runtime.entry(id).or_default();
+            runtime.boot_pending = false;
             let stale_probe = runtime.probe_date.as_deref() != Some(today.as_str());
             if stale_probe && runtime.today_checked_in == Some(true) {
                 runtime.today_checked_in = Some(false);
@@ -356,6 +357,7 @@ pub struct AppRuntimePatch {
     pub today_checked_in: Option<Option<bool>>,
     pub probe_date: Option<Option<String>>,
     pub user_label: Option<Option<String>>,
+    pub boot_pending: Option<bool>,
 }
 
 impl AppRuntimePatch {
@@ -392,6 +394,9 @@ impl AppRuntimePatch {
         }
         if let Some(v) = self.user_label {
             runtime.user_label = v;
+        }
+        if let Some(v) = self.boot_pending {
+            runtime.boot_pending = v;
         }
     }
 }

@@ -49,6 +49,7 @@ function overallNext(state: BootstrapState): string {
     return !(runtime.lastSuccessDate === today || (runtime.probeDate === today && runtime.todayCheckedIn))
   })
   if (!pending.length) return '明日'
+  if (pending.some((id) => state.runtime[id].bootPending)) return '开机联网后'
   const now = new Date()
   const nowMinutes = now.getHours() * 60 + now.getMinutes()
   let earliest = Number.POSITIVE_INFINITY

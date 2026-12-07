@@ -6,7 +6,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::checkin::{self, AdapterContext, Outcome, ProbeResult, Readiness};
 use crate::models::{
     app_meta, checkin_date_key, is_time_reached, local_date_key, now_iso, visible_app_ids, AppId,
-    ConfigFile, LogLevel, PopupResult, PopupResultItem, PopupTone, RunStatus,
+    ConfigFile, LogLevel, PopupResult, PopupResultItem, PopupTone, RunStatus, APP_ORDER,
 };
 use crate::state::AppState;
 use crate::store::AppRuntimePatch;
@@ -51,8 +51,28 @@ pub fn start(app: AppHandle) {
             .collect::<Vec<_>>();
         let locked_immediate = state.boot_immediate.lock();
         if let Ok(mut guard) = locked_immediate {
-            *guard = Some((local_date_key(), immediate));
+            *guard = Some((local_date_key(), immediate.clone()));
         }
+        if let Ok(mut store) = state.store.lock() {
+            for id in APP_ORDER {
+                store.update_runtime(
+                    id,
+                    AppRuntimePatch {
+                        boot_pending: Some(false),
+                        ..Default::default()
+                    },
+                );
+            }
+            for id in &immediate {
+                store.update_runtime(
+                    *id,
+                    AppRuntimePatch {
+                        boot_pending: Some(true),
+                        ..Default::default()
+                    },
+                );
+            }
+        };
     }
     let disabled_handle = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -696,6 +716,31 @@ fn consume_boot_immediate(app: &AppHandle, due: &[AppId]) {
     if let Ok(mut guard) = state.boot_immediate.lock() {
         if let Some((_, ids)) = guard.as_mut() {
             ids.retain(|id| !due.contains(id));
+        }
+    };
+    if let Ok(mut store) = state.store.lock() {
+        let mut changed = false;
+        for id in due {
+            let pending = store
+                .config
+                .runtime
+                .get(id)
+                .map(|runtime| runtime.boot_pending)
+                .unwrap_or(false);
+            if pending {
+                store.update_runtime(
+                    *id,
+                    AppRuntimePatch {
+                        boot_pending: Some(false),
+                        ..Default::default()
+                    },
+                );
+                changed = true;
+            }
+        }
+        drop(store);
+        if changed {
+            emit_state(app);
         }
     };
 }

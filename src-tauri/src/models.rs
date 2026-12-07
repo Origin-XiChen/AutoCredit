@@ -120,6 +120,8 @@ pub struct AppRuntime {
     pub probe_date: Option<String>,
     pub user_label: Option<String>,
     pub updated_at: Option<String>,
+    /// 本次启动的开机立即签到尚未触发；主界面应显示“开机联网后”而不是设定时间。
+    pub boot_pending: bool,
     /// 关闭签到时记录的状态基线，用于发现关闭期间的状态变化。
     pub disabled_baseline_status: Option<RunStatus>,
     pub disabled_baseline_message: Option<String>,

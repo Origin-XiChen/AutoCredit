@@ -41,6 +41,8 @@ export interface AppRuntime {
   probeDate?: string
   userLabel?: string
   updatedAt?: string
+  /** 本次启动的开机立即签到尚未触发；主界面显示“开机联网后”。 */
+  bootPending?: boolean
   /** 关闭签到时记录的状态基线。 */
   disabledBaselineStatus?: RunStatus
   disabledBaselineMessage?: string

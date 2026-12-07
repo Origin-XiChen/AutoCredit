@@ -23,7 +23,7 @@
 | 项目 | 值 |
 | --- | --- |
 | 名称 | AutoCredit |
-| 当前版本 | **1.3.8**（Tauri 2 正式版）；Electron 1.1.5 为上一代实现，配置与密钥双向兼容 |
+| 当前版本 | **1.3.9**（Tauri 2 正式版）；Electron 1.1.5 为上一代实现，配置与密钥双向兼容 |
 | 平台 | Windows 10 / 11 桌面应用 |
 | 技术栈 | Tauri 2 + Rust + React 19 + TypeScript + tauri-plugin-updater；Electron 45 + electron-vite 代码保留在 `src/main` 供历史/桥接使用 |
 | 仓库 | https://github.com/Origin-XiChen/AutoCredit |
@@ -271,6 +271,7 @@ scripts/installer.mjs           引导器 prepare / dev / build 编排
 | 1.3.6 | 仓库与界面文案维护：README / SECURITY / AGENTS 同步 MiniMax Code、Tauri 更新流程与特殊提醒策略；修正关于页更新说明与工作方式描述；安装器不再显示会误导的自身版本号 |
 | 1.3.7 | 豆包实验性静默签到：可选读取本机登录 Cookie 直接调用接口（默认关闭，开启前警告）；运行中通过 DuplicateHandle 热提取 Cookie，DPAPI + AES-GCM 解密；710010702 风控映射为不可用且当天不重试，失败可回退原有 CDP 模式 |
 | 1.3.8 | 修复开机立即签到跨签到日的问题：立即签到改为一次性触发，Qoder / Qoder CN 在 10:00 切换签到日后不再忽略设定时间提前签到 |
+| 1.3.9 | 主界面下次签到时间感知开机立即签到：`runtime.bootPending` 为真时显示“开机联网后”，触发后恢复按设定时间显示 |
 
 ---
 

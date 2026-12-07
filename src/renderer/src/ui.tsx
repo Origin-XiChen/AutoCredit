@@ -292,6 +292,7 @@ export function nextRunText(id: AppId, state: BootstrapState): string {
   if (runtime.lastSuccessDate === today || (runtime.probeDate === today && runtime.todayCheckedIn)) {
     return `明天 ${time}`
   }
+  if (runtime.bootPending) return '开机联网后'
   const now = new Date()
   const nowMinutes = now.getHours() * 60 + now.getMinutes()
   const [h, m] = time.split(':').map(Number)
