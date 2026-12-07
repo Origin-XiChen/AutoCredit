@@ -16,7 +16,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 
 use super::paths::{expand_user_path, matching_directories, unique_paths};
-use super::{pick_number, pick_string, Adapter, AdapterContext, Outcome, ProbeResult, Readiness};
+use super::{doubao_silent, pick_number, pick_string, Adapter, AdapterContext, Outcome, ProbeResult, Readiness};
 use crate::models::{DetectResult, LocateResult, RunStatus};
 
 const DEBUG_PORT: u16 = 9222;
@@ -350,7 +350,11 @@ impl Adapter for DoubaoAdapter {
         }
         Readiness {
             ready: true,
-            message: "已找到豆包客户端，签到时会自动启动或重启".into(),
+            message: if ctx.doubao_silent {
+                "已找到豆包客户端，静默模式将直接读取登录 Cookie".into()
+            } else {
+                "已找到豆包客户端，签到时会自动启动或重启".into()
+            },
             status: None,
         }
     }
@@ -369,6 +373,9 @@ impl Adapter for DoubaoAdapter {
                 message: "未找到豆包桌面端，请先安装并登录豆包，或在设置中填写客户端路径".into(),
                 user_label: None,
             };
+        }
+        if ctx.doubao_silent {
+            return doubao_silent::detect(&ctx).await;
         }
         let Some(session) = open_page(None).await else {
             let running = doubao_running().await;
@@ -414,6 +421,9 @@ impl Adapter for DoubaoAdapter {
                 message: "未找到豆包桌面端".into(),
                 credits: None,
             };
+        }
+        if ctx.doubao_silent {
+            return doubao_silent::probe(&ctx).await;
         }
         let Some(session) = open_page(None).await else {
             let running = doubao_running().await;
@@ -461,6 +471,9 @@ impl Adapter for DoubaoAdapter {
                 message: "未找到豆包桌面端，请先安装并登录豆包，或在设置中填写客户端路径".into(),
                 credits: None,
             };
+        }
+        if ctx.doubao_silent {
+            return doubao_silent::check_in(&ctx).await;
         }
 
         if let Err(message) = ensure_debug_port(&ctx, true).await {
@@ -692,7 +705,7 @@ async fn ensure_debug_port(ctx: &AdapterContext, allow_restart: bool) -> Result<
 
 /// 客户端正在运行但未开放调试端口，签到前需要用户确认是否重启。
 pub async fn restart_needed(ctx: &AdapterContext) -> bool {
-    if !ctx.developer_mode || find_executable(ctx).is_none() {
+    if ctx.doubao_silent || !ctx.developer_mode || find_executable(ctx).is_none() {
         return false;
     }
     if fetch_targets(800).await.is_some() {

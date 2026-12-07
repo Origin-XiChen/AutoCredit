@@ -367,6 +367,7 @@ export default function SettingsPage({
   const [highlight, setHighlight] = useState<AppId | undefined>()
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null)
+  const [doubaoWarning, setDoubaoWarning] = useState(false)
   const rowRefs = useRef<Record<string, HTMLElement | null>>({})
   const { settings } = state
   const appIds = visibleAppIds(settings)
@@ -393,6 +394,14 @@ export default function SettingsPage({
     } catch {
       notify('复制失败，请手动选择路径', 'error')
     }
+  }
+
+  const changeDoubaoSilent = (next: boolean): void => {
+    if (next) {
+      setDoubaoWarning(true)
+      return
+    }
+    void onUpdateSettings({ doubaoSilent: false })
   }
 
   const checkUpdates = async (): Promise<void> => {
@@ -617,6 +626,22 @@ export default function SettingsPage({
 
                 <PathEditor id={id} app={app} onUpdate={onUpdateApp} notify={notify} />
 
+                {id === 'doubao' && (
+                  <div className="app-mode-row">
+                    <div className="app-mode-copy">
+                      <span>静默签到（实验）</span>
+                      <small>
+                        读取本机豆包登录 Cookie 直接调用接口，不启动或重启客户端；仅个人账号支持，官方风控期间不可用。
+                      </small>
+                    </div>
+                    <Switch
+                      checked={settings.doubaoSilent}
+                      onChange={changeDoubaoSilent}
+                      label="豆包静默签到"
+                    />
+                  </div>
+                )}
+
                 {meta.autoAuth ? (
                   <div className="auto-auth-row">
                     <span className="auto-auth-hint">
@@ -823,6 +848,42 @@ export default function SettingsPage({
           <div className="about-meta">
             <span>数据目录：{state.dataDir}</span>
             <span>日志目录：{state.logsDir}</span>
+          </div>
+        </div>
+      )}
+
+      {doubaoWarning && (
+        <div className="modal-backdrop" role="presentation" onClick={() => setDoubaoWarning(false)}>
+          <div
+            className="modal-card warning-modal"
+            role="dialog"
+            aria-modal="true"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h2>开启豆包静默签到？</h2>
+            <p>
+              静默签到会直接读取本机豆包客户端的登录 Cookie，并调用豆包非公开接口完成签到。请确认你了解以下风险：
+            </p>
+            <ul>
+              <li>Cookie 只在本机内存中解密使用，不保存、不上传、不写入日志。</li>
+              <li>这不是官方开放接口，豆包可能随时调整或加入风控；触发 710010702 风控时无法签到，反复重试会加重。</li>
+              <li>仅个人豆包账号有每日签到任务，企业 / 飞书工作账号不适用。</li>
+              <li>客户端升级可能导致 Cookie 读取失败；失败时可关闭此开关，回退到客户端模拟点击模式。</li>
+            </ul>
+            <div className="modal-actions">
+              <button className="btn ghost" onClick={() => setDoubaoWarning(false)}>
+                取消
+              </button>
+              <button
+                className="btn primary"
+                onClick={() => {
+                  setDoubaoWarning(false)
+                  void onUpdateSettings({ doubaoSilent: true })
+                }}
+              >
+                仍要开启
+              </button>
+            </div>
           </div>
         </div>
       )}

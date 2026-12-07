@@ -61,9 +61,10 @@ export const APP_META: Record<AppId, AppMeta> = {
     id: 'doubao',
     name: '豆包',
     fullName: '豆包桌面端',
-    description: '通过豆包客户端调试端口模拟领取每日额度（实验功能，默认隐藏）',
+    description: '通过本机登录态领取每日额度；可选静默签到（实验，默认隐藏）',
     autoAuth: true,
-    accountHint: '需要本机安装并登录豆包桌面端；签到时会自动启动客户端',
+    accountHint: '需要本机安装并登录豆包桌面端；默认通过客户端调试端口签到',
+    note: '静默签到会直接读取登录 Cookie 调用接口，不重启客户端；仅个人账号支持',
   },
 }
 
@@ -80,6 +81,7 @@ export const DEFAULT_SETTINGS: GlobalSettings = {
   logRetentionDays: 14,
   developerMode: false,
   allowPrerelease: false,
+  doubaoSilent: false,
 }
 
 export const DEFAULT_CONFIG: Omit<ConfigFile, 'machineId' | 'createdAt'> = {

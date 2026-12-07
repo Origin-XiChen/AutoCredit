@@ -56,6 +56,9 @@ pub async fn settings_update(app: AppHandle, patch: Value) {
 
     if let Ok(mut store) = state.store.lock() {
         store.update_settings(patch.clone());
+        if developer_mode == Some(false) {
+            store.update_settings(serde_json::json!({ "doubaoSilent": false }));
+        }
         if developer_mode == Some(false) && store.app(AppId::Doubao).enabled {
             store.update_app(AppId::Doubao, serde_json::json!({ "enabled": false }));
             state

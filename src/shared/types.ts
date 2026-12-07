@@ -66,6 +66,8 @@ export interface GlobalSettings {
   logRetentionDays: number
   developerMode: boolean
   allowPrerelease: boolean
+  /** 豆包实验：读取本机登录 Cookie 直接调用接口，不启动/重启客户端。 */
+  doubaoSilent: boolean
 }
 
 export interface ConfigFile {

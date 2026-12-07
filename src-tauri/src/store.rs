@@ -254,6 +254,7 @@ struct GlobalSettingsPatch {
     log_retention_days: Option<u32>,
     developer_mode: Option<bool>,
     allow_prerelease: Option<bool>,
+    doubao_silent: Option<bool>,
 }
 
 impl GlobalSettingsPatch {
@@ -295,6 +296,9 @@ impl GlobalSettingsPatch {
         }
         if let Some(v) = self.allow_prerelease {
             settings.allow_prerelease = v;
+        }
+        if let Some(v) = self.doubao_silent {
+            settings.doubao_silent = v;
         }
     }
 }
@@ -515,7 +519,7 @@ mod v10 {
 }
 
 #[cfg(windows)]
-mod dpapi {
+pub(crate) mod dpapi {
     use std::ptr;
     use windows_sys::Win32::Foundation::{LocalFree, HLOCAL};
     use windows_sys::Win32::Security::Cryptography::{
@@ -594,7 +598,7 @@ mod dpapi {
 }
 
 #[cfg(not(windows))]
-mod dpapi {
+pub(crate) mod dpapi {
     pub fn available() -> bool {
         false
     }

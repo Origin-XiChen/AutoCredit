@@ -1,6 +1,6 @@
 {
   "name": "autocredit",
-  "version": "1.3.6",
+  "version": "1.3.7",
   "description": "Quiet daily check-in assistant for Trae CN, Qoder, Qoder CN, WorkBuddy and MiniMax Code",
   "main": "./out/main/index.js",
   "author": "XiChen",

@@ -23,14 +23,14 @@
 | 项目 | 值 |
 | --- | --- |
 | 名称 | AutoCredit |
-| 当前版本 | **1.3.6**（Tauri 2 正式版）；Electron 1.1.5 为上一代实现，配置与密钥双向兼容 |
+| 当前版本 | **1.3.7**（Tauri 2 正式版）；Electron 1.1.5 为上一代实现，配置与密钥双向兼容 |
 | 平台 | Windows 10 / 11 桌面应用 |
 | 技术栈 | Tauri 2 + Rust + React 19 + TypeScript + tauri-plugin-updater；Electron 45 + electron-vite 代码保留在 `src/main` 供历史/桥接使用 |
 | 仓库 | https://github.com/Origin-XiChen/AutoCredit |
 | 分支 | `main`（Tauri 2 正式版）/ `tauri-migration`（迁移记录） |
 | 许可证 | GPL-3.0-only |
 | 安装包产物 | Tauri：`src-tauri/target/release/bundle/nsis/AutoCredit_<version>_x64-setup.exe` + `.sig`；Electron 历史产物：`release/AutoCredit-<version>-Setup.exe`、`.blockmap`、`latest.yml` |
-| 最后更新 | 2026-12-06 |
+| 最后更新 | 2026-12-07 |
 
 产品定位：每天在 **Trae CN、Qoder、Qoder CN、WorkBuddy、MiniMax Code** 上自动签到并领取积分。豆包为默认隐藏的实验功能，仅在设置中开启开发者模式后可见。
 
@@ -78,6 +78,11 @@
   - 必须绕过 `showCheckinPopup` 与全屏静默策略；不得新增开关关闭该提醒。
   - 多个程序同时需要处理时合并到同一个窗口；同一状态恢复前不重复弹，状态恢复后自动关闭。
   - 已关闭的程序不弹该提醒，其状态仍通过总览的「已关闭」按钮与跑马灯展示。
+- 豆包静默签到（`settings.doubaoSilent`）：
+  - 默认关闭；开启前必须弹窗说明会读取本机登录 Cookie、使用非公开接口、官方风控（710010702）与仅个人账号支持等风险。
+  - 静默模式读取豆包 Chromium `Cookies`（运行中通过 DuplicateHandle 热提取）并用 DPAPI + AES-GCM 解密，Cookie 只在内存中使用，不落盘、不写日志。
+  - 710010702 必须映射为 `unavailable` 且当天不再重试；`needs-auth` 才提示重新登录；Cookie 读取失败映射 `needs-setup`。
+  - 关闭静默开关时继续使用原有 CDP 客户端模拟点击；静默模式不得触发客户端重启。
 - 更新反馈必须使用应用内状态条/弹窗，不要再用系统 `dialog.showMessageBox`。
 
 ### 2.4 启动、托盘与卸载
@@ -167,6 +172,7 @@ src-tauri/                  Tauri 2 主程序后端
   src/tray.rs               托盘菜单与 tooltip（dev 显示 AutoCredit-dev）
   src/fullscreen.rs         SHQueryUserNotificationState 封装
   src/checkin/              Rust 适配器（trae / qoder / workbuddy / minimax / doubao）
+  src/checkin/doubao_silent.rs 豆包 Cookie 热提取、解密与 HTTP 静默签到
   tauri.conf.json           窗口、更新器、NSIS 品牌素材
   capabilities/default.json 主窗口与弹窗权限
   updater.key(.pub)         更新签名密钥（私钥已被 .gitignore 忽略）
@@ -261,6 +267,7 @@ scripts/installer.mjs           引导器 prepare / dev / build 编排
 | 1.3.4 | 参考 Novelist 1.7.16：镜像选择改为贴着选择行上沿向上抽出的纸片（clip-path 揭示 + 轻微上移），选中后自动收起并在行内显示镜像与速度；点外部或再点选择行收起 |
 | 1.3.5 | 新增「需要手动处理」提醒窗口：已启用程序进入 NeedsAuth/NeedsSetup 时右下角弹出，列出程序与原因，可直达设置；不受签到提醒开关与全屏静默影响，状态恢复前不重复弹 |
 | 1.3.6 | 仓库与界面文案维护：README / SECURITY / AGENTS 同步 MiniMax Code、Tauri 更新流程与特殊提醒策略；修正关于页更新说明与工作方式描述；安装器不再显示会误导的自身版本号 |
+| 1.3.7 | 豆包实验性静默签到：可选读取本机登录 Cookie 直接调用接口（默认关闭，开启前警告）；运行中通过 DuplicateHandle 热提取 Cookie，DPAPI + AES-GCM 解密；710010702 风控映射为不可用且当天不重试，失败可回退原有 CDP 模式 |
 
 ---
 
@@ -270,7 +277,7 @@ scripts/installer.mjs           引导器 prepare / dev / build 编排
 - **弹窗底部尖角**：`.popup-card` 未设置 `box-sizing: border-box` 时，padding 会撑出窗口边界。
 - **开发版 Electron 启动即退出**：与已安装正式版的单实例锁冲突；测试必须使用独立 `--user-data-dir`。
 - **豆包静默签到可行，但受风控与凭据读取限制**：`detail/checkin` 接口只认 `doubao.com` 登录 Cookie，实测无需 `a_bogus` / `msToken`，`device_id` 为空也可；本机 detail 接口返回 `code=0` 且含 `daily_signin`。Cookie 存在客户端 Chromium `Cookies` SQLite 中，客户端运行时被独占锁定，需要用 DuplicateHandle 热提取或先完全退出客户端；解密依赖 DPAPI + AES-GCM，新版 v20 app-bound 加密可能读不了。`710010702` 是官方账号级临时风控（不是签名错误），HTTP / CDP / 手动点击都可能被拦，反复重试会加重；`710012001` 才是会话失效。仅个人账号有 `daily_signin`，企业 / 飞书工作账号没有该任务。接口参数与活动规则可能随客户端更新变化。
-- **豆包单实例限制**：若豆包已普通运行且未开调试端口，当前 CDP 实现需要先完全退出再签到；静默 Cookie 方案可避免重启，但尚未接入。
+- **豆包单实例限制**：若豆包已普通运行且未开调试端口，当前 CDP 实现需要先完全退出再签到；静默 Cookie 方案（1.3.7 起，默认关闭）可避免重启。
 - **Qoder 10:00 刷新**：10:00 前的签到属于前一天，所有完成状态与重试计数必须按签到日计算。
 - **国际版无签到**：Trae 国际版（trae.ai）与 WorkBuddy 国际版都不应调用签到接口，只提示并标记不可用。
 - **更新弹窗风格**：用户明确要求应用内自绘弹窗，不要再恢复系统原生对话框。

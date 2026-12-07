@@ -157,6 +157,8 @@ pub struct GlobalSettings {
     pub log_retention_days: u32,
     pub developer_mode: bool,
     pub allow_prerelease: bool,
+    /// 豆包实验：读取本机登录 Cookie 直接调用接口，不启动/重启客户端。
+    pub doubao_silent: bool,
 }
 
 impl Default for GlobalSettings {
@@ -174,6 +176,7 @@ impl Default for GlobalSettings {
             log_retention_days: 14,
             developer_mode: false,
             allow_prerelease: false,
+            doubao_silent: false,
         }
     }
 }

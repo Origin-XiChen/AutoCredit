@@ -1,4 +1,5 @@
 pub mod doubao;
+pub mod doubao_silent;
 pub mod minimax;
 pub mod paths;
 pub mod qoder;
@@ -58,6 +59,7 @@ pub struct AdapterContext {
     pub custom_path: Option<String>,
     pub custom_exe_path: Option<String>,
     pub developer_mode: bool,
+    pub doubao_silent: bool,
     pub machine_id: String,
 }
 
@@ -69,6 +71,7 @@ impl AdapterContext {
             custom_path: app.custom_path.clone(),
             custom_exe_path: app.custom_exe_path.clone(),
             developer_mode: store.settings().developer_mode,
+            doubao_silent: store.settings().doubao_silent,
             machine_id: store.config.machine_id.clone(),
         }
     }
