@@ -101,6 +101,7 @@
 - 设置 → 关于提供「接收 dev 版本」开关；开启后 `allowPrerelease = true`。
 - 发现新版本后打开应用内更新窗口：渲染完整公告，并行测速全部镜像；用户选择镜像后下载全量安装包，签名校验通过后提示重启安装。
 - 后台自动检查失败不得打断用户；只有手动检查才显示失败信息。
+- 发布构建完成后默认**不覆盖安装本机**；保留用户当前版本用于实际更新流程测试，只有用户明确要求时才安装/覆盖。
 - 发布必须是正式版（`isPrerelease = false`），并设为 Latest。
 
 ### 2.6 安全与隐私
@@ -230,6 +231,7 @@ scripts/installer.mjs           引导器 prepare / dev / build 编排
 - [ ] `npm run typecheck`、`npm run build:tauri`、`cargo check --manifest-path src-tauri/Cargo.toml` 通过。
 - [ ] 设置 `TAURI_SIGNING_PRIVATE_KEY`（`src-tauri/updater.key` 内容）与空密码，`npm run tauri:build` 成功，生成 `AutoCredit_<version>_x64-setup.exe` 与 `.sig`。
 - [ ] 已实际验证关键界面或签到流程；无法验证的部分已如实说明。
+- [ ] 默认不覆盖安装本机，保留用户当前版本用于测试更新；仅在用户明确要求时安装/覆盖。
 - [ ] 已更新本文件的「当前版本」「最后更新」「版本进度」。
 - [ ] 只暂存本次相关文件，确认没有临时脚本、日志、截图、用户数据。
 - [ ] 提交作者只有 XiChen / DeepSeek，提交信息聚焦本次变更。
@@ -282,6 +284,7 @@ scripts/installer.mjs           引导器 prepare / dev / build 编排
 - **国际版无签到**：Trae 国际版（trae.ai）与 WorkBuddy 国际版都不应调用签到接口，只提示并标记不可用。
 - **更新弹窗风格**：用户明确要求应用内自绘弹窗，不要再恢复系统原生对话框。
 - **需要手动处理的提醒不可关闭**：登录态失效 / 配置缺失提醒必须绕过 `showCheckinPopup` 与全屏静默，且只针对已启用程序；不要把该提醒并入签到倒计时开关。
+- **本机更新测试优先**：发布后默认不要覆盖安装本机，保留用户当前版本用于验证更新检查、更新窗口和镜像下载流程；只有用户明确要求时才安装新版本。
 - **提交署名**：历史要求提交中只出现 XiChen 和 DeepSeek，不要添加其他 AI 工具标识。
 - **跨电脑路径差异**：Trae / WorkBuddy / 豆包可能安装在非默认目录，登录态目录也可能被改名或重定向；自动搜索必须覆盖常见目录并允许用户在设置中手动填写 `customPath` / `customExePath`，且无效自定义路径要自动回退。
 - **Tauri 密钥兼容**：Electron `safeStorage` 在 Windows 上是 Chromium `v10`（AES-256-GCM），不是裸 DPAPI；Rust 端必须读取 `Local State` 的 `os_crypt.encrypted_key` 解密，保存时也写回 `v10` 以保持两版互通。
