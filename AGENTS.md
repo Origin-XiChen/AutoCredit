@@ -23,7 +23,7 @@
 | 项目 | 值 |
 | --- | --- |
 | 名称 | AutoCredit |
-| 当前版本 | **1.3.7**（Tauri 2 正式版）；Electron 1.1.5 为上一代实现，配置与密钥双向兼容 |
+| 当前版本 | **1.3.8**（Tauri 2 正式版）；Electron 1.1.5 为上一代实现，配置与密钥双向兼容 |
 | 平台 | Windows 10 / 11 桌面应用 |
 | 技术栈 | Tauri 2 + Rust + React 19 + TypeScript + tauri-plugin-updater；Electron 45 + electron-vite 代码保留在 `src/main` 供历史/桥接使用 |
 | 仓库 | https://github.com/Origin-XiChen/AutoCredit |
@@ -270,6 +270,7 @@ scripts/installer.mjs           引导器 prepare / dev / build 编排
 | 1.3.5 | 新增「需要手动处理」提醒窗口：已启用程序进入 NeedsAuth/NeedsSetup 时右下角弹出，列出程序与原因，可直达设置；不受签到提醒开关与全屏静默影响，状态恢复前不重复弹 |
 | 1.3.6 | 仓库与界面文案维护：README / SECURITY / AGENTS 同步 MiniMax Code、Tauri 更新流程与特殊提醒策略；修正关于页更新说明与工作方式描述；安装器不再显示会误导的自身版本号 |
 | 1.3.7 | 豆包实验性静默签到：可选读取本机登录 Cookie 直接调用接口（默认关闭，开启前警告）；运行中通过 DuplicateHandle 热提取 Cookie，DPAPI + AES-GCM 解密；710010702 风控映射为不可用且当天不重试，失败可回退原有 CDP 模式 |
+| 1.3.8 | 修复开机立即签到跨签到日的问题：立即签到改为一次性触发，Qoder / Qoder CN 在 10:00 切换签到日后不再忽略设定时间提前签到 |
 
 ---
 
@@ -280,6 +281,7 @@ scripts/installer.mjs           引导器 prepare / dev / build 编排
 - **开发版 Electron 启动即退出**：与已安装正式版的单实例锁冲突；测试必须使用独立 `--user-data-dir`。
 - **豆包静默签到可行，但受风控与凭据读取限制**：`detail/checkin` 接口只认 `doubao.com` 登录 Cookie，实测无需 `a_bogus` / `msToken`，`device_id` 为空也可；本机 detail 接口返回 `code=0` 且含 `daily_signin`。Cookie 存在客户端 Chromium `Cookies` SQLite 中，客户端运行时被独占锁定，需要用 DuplicateHandle 热提取或先完全退出客户端；解密依赖 DPAPI + AES-GCM，新版 v20 app-bound 加密可能读不了。`710010702` 是官方账号级临时风控（不是签名错误），HTTP / CDP / 手动点击都可能被拦，反复重试会加重；`710012001` 才是会话失效。仅个人账号有 `daily_signin`，企业 / 飞书工作账号没有该任务。接口参数与活动规则可能随客户端更新变化。
 - **豆包单实例限制**：若豆包已普通运行且未开调试端口，当前 CDP 实现需要先完全退出再签到；静默 Cookie 方案（1.3.7 起，默认关闭）可避免重启。
+- **开机立即签到只触发一次**：程序一旦进入调度就从 `boot_immediate` 移除，不能把它当成整天的“忽略设定时间”开关；否则 Qoder 在 10:00 切换签到日后会提前签到。
 - **Qoder 10:00 刷新**：10:00 前的签到属于前一天，所有完成状态与重试计数必须按签到日计算。
 - **国际版无签到**：Trae 国际版（trae.ai）与 WorkBuddy 国际版都不应调用签到接口，只提示并标记不可用。
 - **更新弹窗风格**：用户明确要求应用内自绘弹窗，不要再恢复系统原生对话框。

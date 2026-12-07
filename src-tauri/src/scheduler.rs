@@ -85,6 +85,9 @@ pub async fn tick(app: &AppHandle) {
     if due.is_empty() {
         return;
     }
+    // 开机立即签到是一次性触发：程序一旦进入 due，无论成功失败都从列表移除。
+    // 否则 Qoder 在 10:00 切换签到日后，旧的立即签到标记会让它在 10:00 再次忽略设定时间。
+    consume_boot_immediate(app, &due);
 
     let mut ready = Vec::new();
     for id in due {
@@ -686,6 +689,15 @@ fn roll_date(app: &AppHandle) {
 fn active_app_ids(app: &AppHandle) -> Vec<AppId> {
     let config = current_config(app);
     visible_app_ids(&config.settings)
+}
+
+fn consume_boot_immediate(app: &AppHandle, due: &[AppId]) {
+    let state = app.state::<AppState>();
+    if let Ok(mut guard) = state.boot_immediate.lock() {
+        if let Some((_, ids)) = guard.as_mut() {
+            ids.retain(|id| !due.contains(id));
+        }
+    };
 }
 
 fn due_apps(app: &AppHandle) -> Vec<AppId> {
