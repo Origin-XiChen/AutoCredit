@@ -27,7 +27,7 @@ AutoCredit 是一个 Windows 桌面签到助手，用于每天在 **Trae CN、Qo
 | Qoder | 在设置中填写个人访问令牌（PAT） | 签到日从 10:00 起算 |
 | Qoder CN | 在设置中填写个人访问令牌（PAT） | 签到日从 10:00 起算 |
 | WorkBuddy | 读取本机 WorkBuddy 登录态 | 仅中国版；国际版没有每日签到 |
-| MiniMax Code | 读取本机 `~/.minimax/auth` OAuth 登录态 | 默认关闭；令牌约 1 小时有效，过期需打开客户端刷新 |
+| MiniMax Code | 读取本机 `~/.minimax/auth` OAuth 登录态；可在设置中完成一次独立授权，之后自动续期 | 默认关闭；独立授权后无需每天打开客户端 |
 | 豆包（实验） | 读取本机登录 Cookie（静默模式）或调试端口模拟点击 | 默认隐藏，需在设置中开启开发者模式；静默签到默认关闭 |
 
 豆包签到依赖本机已登录的豆包桌面端。默认通过 CDP 驱动，可能闪一下客户端窗口；可在设置中开启实验性静默签到（读取本机登录 Cookie，默认关闭，开启前会弹出风险确认）。官方风控（710010702）期间两种方式都无法签到，也可能随客户端更新失效。
@@ -60,8 +60,8 @@ npm run tauri:build  # 构建 Tauri NSIS 安装包
 
 ## 安全与隐私
 
-- Trae CN、WorkBuddy、MiniMax Code 直接读取本机已有的登录状态，不额外保存凭据
-- Qoder / Qoder CN 的个人访问令牌通过 Windows DPAPI 加密后保存在本机，并兼容 Electron `safeStorage` 的 Chromium `v10` 格式；令牌不会上传到任何第三方服务
+- Trae CN、WorkBuddy 直接读取本机已有的登录状态，不额外保存凭据；MiniMax Code 默认读取本机登录态，也可以完成一次独立授权，由 AutoCredit 加密保存并在过期前自动续期
+- Qoder / Qoder CN 的个人访问令牌与 MiniMax Code 独立授权令牌都通过 Windows DPAPI 加密后保存在本机（Qoder 兼容 Electron `safeStorage` 的 Chromium `v10` 格式）；令牌不会上传到任何第三方服务
 - 日志与配置仅保存在本机用户数据目录，日志中不记录令牌
 - 更新包来自 GitHub 或其镜像，安装前会使用 Tauri 更新公钥校验签名
 - 具体说明与漏洞报告方式见 [SECURITY.md](SECURITY.md)

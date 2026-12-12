@@ -411,7 +411,7 @@ pub fn is_valid_time(value: &str) -> bool {
     hour < 24 && minute < 60
 }
 
-fn data_dir() -> PathBuf {
+pub(crate) fn data_dir() -> PathBuf {
     if let Some(value) = std::env::var_os("AUTOCREDIT_DATA_DIR") {
         if !value.is_empty() {
             return PathBuf::from(value);

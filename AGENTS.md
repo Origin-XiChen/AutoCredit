@@ -23,14 +23,14 @@
 | 项目 | 值 |
 | --- | --- |
 | 名称 | AutoCredit |
-| 当前版本 | **1.3.9**（Tauri 2 正式版）；Electron 1.1.5 为上一代实现，配置与密钥双向兼容 |
+| 当前版本 | **1.4.0**（Tauri 2 正式版）；Electron 1.1.5 为上一代实现，配置与密钥双向兼容 |
 | 平台 | Windows 10 / 11 桌面应用 |
 | 技术栈 | Tauri 2 + Rust + React 19 + TypeScript + tauri-plugin-updater；Electron 45 + electron-vite 代码保留在 `src/main` 供历史/桥接使用 |
 | 仓库 | https://github.com/Origin-XiChen/AutoCredit |
 | 分支 | `main`（Tauri 2 正式版）/ `tauri-migration`（迁移记录） |
 | 许可证 | GPL-3.0-only |
 | 安装包产物 | Tauri：`src-tauri/target/release/bundle/nsis/AutoCredit_<version>_x64-setup.exe` + `.sig`；Electron 历史产物：`release/AutoCredit-<version>-Setup.exe`、`.blockmap`、`latest.yml` |
-| 最后更新 | 2026-12-07 |
+| 最后更新 | 2026-12-12 |
 
 产品定位：每天在 **Trae CN、Qoder、Qoder CN、WorkBuddy、MiniMax Code** 上自动签到并领取积分。豆包为默认隐藏的实验功能，仅在设置中开启开发者模式后可见。
 
@@ -107,6 +107,7 @@
 ### 2.6 安全与隐私
 
 - Qoder / Qoder CN 的 PAT 必须使用 Windows DPAPI 加密保存在本机，并兼容 Electron `safeStorage` 的 Chromium `v10`（AES-256-GCM）格式。
+- MiniMax Code 的独立授权令牌（access / refresh）必须使用 DPAPI 加密保存在本机数据目录，日志中不得出现令牌内容。
 - 日志与配置只保存在本机用户数据目录；**任何日志都不得包含令牌、Cookie 或完整登录态**。
 - 不引入遥测、埋点、远程上报；更新检查只访问本项目 GitHub Release。
 - 不要把用户本机的登录态、令牌、路径写入仓库或提交历史。
@@ -173,6 +174,7 @@ src-tauri/                  Tauri 2 主程序后端
   src/tray.rs               托盘菜单与 tooltip（dev 显示 AutoCredit-dev）
   src/fullscreen.rs         SHQueryUserNotificationState 封装
   src/checkin/              Rust 适配器（trae / qoder / workbuddy / minimax / doubao）
+  src/checkin/minimax_auth.rs  MiniMax Code 独立 OAuth 设备码授权、DPAPI 存储与自动续期
   src/checkin/doubao_silent.rs 豆包 Cookie 热提取、解密与 HTTP 静默签到
   tauri.conf.json           窗口、更新器、NSIS 品牌素材
   capabilities/default.json 主窗口与弹窗权限
@@ -272,6 +274,7 @@ scripts/installer.mjs           引导器 prepare / dev / build 编排
 | 1.3.7 | 豆包实验性静默签到：可选读取本机登录 Cookie 直接调用接口（默认关闭，开启前警告）；运行中通过 DuplicateHandle 热提取 Cookie，DPAPI + AES-GCM 解密；710010702 风控映射为不可用且当天不重试，失败可回退原有 CDP 模式 |
 | 1.3.8 | 修复开机立即签到跨签到日的问题：立即签到改为一次性触发，Qoder / Qoder CN 在 10:00 切换签到日后不再忽略设定时间提前签到 |
 | 1.3.9 | 主界面下次签到时间感知开机立即签到：`runtime.bootPending` 为真时显示“开机联网后”，触发后恢复按设定时间显示 |
+| 1.4.0 | MiniMax Code 独立授权：设置页通过 OAuth 设备码授权一次，AutoCredit 用 DPAPI 保存自己的 access / refresh token 并在过期前自动续期，不再需要每天打开客户端；没有独立授权时仍回退本机客户端登录态 |
 
 ---
 
@@ -293,7 +296,7 @@ scripts/installer.mjs           引导器 prepare / dev / build 编排
 - **Tauri 密钥兼容**：Electron `safeStorage` 在 Windows 上是 Chromium `v10`（AES-256-GCM），不是裸 DPAPI；Rust 端必须读取 `Local State` 的 `os_crypt.encrypted_key` 解密，保存时也写回 `v10` 以保持两版互通。
 - **Trae 过期时间字段**：`expiredAt` / `refreshExpiredAt` 实际可能是 ISO 字符串而非毫秒数；Rust 反序列化需同时兼容数字与字符串，否则整个登录态会被判为不存在。
 - **Tauri 窗口尺寸**：主窗口内容区仍是 1120×760；无边框可缩放窗口会多出约 8px 透明拖拽边框，加上界面本身 10px 透明留白，属于预期表现。
-- **MiniMax Code 登录态**：账号 API 读取 `~/.minimax/auth/prod/<cn|io>/mcode-public/auth.json` 中的 OAuth `accessToken`（`mmoat_` 前缀），签到接口为 `/minimax-cloud/api/v1/signin/status` 与 `/claim`，必须携带 IANA `timezone_id`；令牌约 1 小时有效，过期后应提示用户打开 MiniMax Code 刷新，不要自行轮换 refresh token。
+- **MiniMax Code 登录态**：账号 API 读取 `~/.minimax/auth/prod/<cn|io>/mcode-public/auth.json` 中的 OAuth `accessToken`（`mmoat_` 前缀），签到接口为 `/minimax-cloud/api/v1/signin/status` 与 `/claim`，必须携带 IANA `timezone_id`；客户端令牌约 1 小时有效，关闭客户端后不会自行续期。因此新增 MiniMax 独立授权：设置页通过 OAuth 设备码（`account.minimax.cn` / `account.minimax.io`，`client_id=mcode-public`，PKCE S256，scope `agent.default`，audience `agent-backend`）让用户确认一次，AutoCredit 保存并自动刷新自己的 access / refresh token，不读取也不写回客户端 `auth.json`；没有独立授权时仍回退客户端登录态。不要复用客户端的 refresh token 写回，客户端有 `generation` / `loginEpoch` 校验，会让客户端掉登录。
 - **Tauri 更新发布**：GitHub Release 需额外提供 Tauri 的 `latest.json` 与 `.sig`，与 Electron 的 `latest.yml` / `.blockmap` 不能混用。
 
 ---

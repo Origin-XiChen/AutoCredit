@@ -6,6 +6,8 @@ import type {
   AppConfig,
   BootstrapState,
   GlobalSettings,
+  MinimaxAuthStart,
+  MinimaxAuthStatus,
   SavePatResult,
   UpdateStatus,
 } from '@shared/types'
@@ -368,9 +370,65 @@ export default function SettingsPage({
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null)
   const [doubaoWarning, setDoubaoWarning] = useState(false)
+  const [minimaxAuth, setMinimaxAuth] = useState<MinimaxAuthStatus | null>(null)
+  const [minimaxFlow, setMinimaxFlow] = useState<MinimaxAuthStart | null>(null)
+  const [minimaxBusy, setMinimaxBusy] = useState(false)
   const rowRefs = useRef<Record<string, HTMLElement | null>>({})
+  const notifyRef = useRef(notify)
+  notifyRef.current = notify
   const { settings } = state
   const appIds = visibleAppIds(settings)
+
+  const refreshMinimaxAuth = async (): Promise<void> => {
+    const status = await window.autoCredit.minimaxAuthStatus?.()
+    if (status) setMinimaxAuth(status)
+  }
+
+  useEffect(() => {
+    if (tab !== 'apps') return
+    void refreshMinimaxAuth().catch(() => undefined)
+  }, [tab])
+
+  useEffect(() => {
+    if (!minimaxFlow) return
+    let alive = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const interval = Math.max(2, minimaxFlow.interval) * 1000
+    const tick = async (): Promise<void> => {
+      if (!alive) return
+      try {
+        const result = await window.autoCredit.minimaxAuthPoll?.()
+        if (!alive) return
+        if (!result) {
+          setMinimaxFlow(null)
+          return
+        }
+        if (result.state === 'pending') {
+          timer = setTimeout(() => void tick(), interval)
+          return
+        }
+        if (result.state === 'authorized') {
+          const status = await window.autoCredit.minimaxAuthStatus?.()
+          if (!alive) return
+          if (status) setMinimaxAuth(status)
+          setMinimaxFlow(null)
+          notifyRef.current('MiniMax Code 独立授权成功', 'success')
+          return
+        }
+        setMinimaxFlow(null)
+        notifyRef.current(result.message ?? 'MiniMax Code 授权未完成，请重试', 'error')
+      } catch (error) {
+        if (!alive) return
+        setMinimaxFlow(null)
+        notifyRef.current(error instanceof Error ? error.message : String(error), 'error')
+      }
+    }
+    timer = setTimeout(() => void tick(), interval)
+    return () => {
+      alive = false
+      if (timer) clearTimeout(timer)
+    }
+  }, [minimaxFlow])
 
   useEffect(() => window.autoCredit.onUpdateStatus(setUpdateStatus), [])
 
@@ -402,6 +460,37 @@ export default function SettingsPage({
       return
     }
     void onUpdateSettings({ doubaoSilent: false })
+  }
+
+  const startMinimaxAuth = async (): Promise<void> => {
+    setMinimaxBusy(true)
+    try {
+      const start = await window.autoCredit.minimaxAuthStart?.()
+      if (!start) {
+        notify('当前版本不支持 MiniMax Code 独立授权', 'error')
+        return
+      }
+      setMinimaxFlow(start)
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error), 'error')
+    } finally {
+      setMinimaxBusy(false)
+    }
+  }
+
+  const cancelMinimaxAuth = (): void => {
+    setMinimaxFlow(null)
+    void window.autoCredit.minimaxAuthCancel?.()
+  }
+
+  const clearMinimaxAuth = async (): Promise<void> => {
+    try {
+      await window.autoCredit.minimaxAuthClear?.()
+      await refreshMinimaxAuth()
+      notify('已撤销 MiniMax Code 独立授权', 'success')
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error), 'error')
+    }
   }
 
   const checkUpdates = async (): Promise<void> => {
@@ -568,7 +657,7 @@ export default function SettingsPage({
           <div className="inline-note info-note">
             <IconShield size={18} />
             <span>
-              主开关开启后，只会签到下面已启用的程序。Trae CN、WorkBuddy 与 MiniMax Code 自动读取本机客户端登录态；Qoder 需要一次性保存个人访问令牌。
+              主开关开启后，只会签到下面已启用的程序。Trae CN、WorkBuddy 自动读取本机客户端登录态；MiniMax Code 完成一次独立授权后由 AutoCredit 自动续期；Qoder 需要一次性保存个人访问令牌。
             </span>
           </div>
 
@@ -625,6 +714,33 @@ export default function SettingsPage({
                 {meta.note && <p className="app-note">{meta.note}</p>}
 
                 <PathEditor id={id} app={app} onUpdate={onUpdateApp} notify={notify} />
+
+                {id === 'minimax' && (
+                  <div className="app-mode-row">
+                    <div className="app-mode-copy">
+                      <span>独立授权</span>
+                      <small>
+                        {minimaxAuth?.authorized
+                          ? `已授权${minimaxAuth.region === 'global' ? '（国际版）' : '（国内版）'}，AutoCredit 会自动续期，无需每天打开客户端。`
+                          : '在浏览器确认一次设备码，之后由 AutoCredit 自动续期，不再依赖客户端登录状态。'}
+                      </small>
+                    </div>
+                    <div className="app-mode-actions">
+                      {minimaxAuth?.authorized && (
+                        <button className="btn ghost sm" onClick={() => void clearMinimaxAuth()}>
+                          撤销
+                        </button>
+                      )}
+                      <button
+                        className="btn ghost sm"
+                        onClick={() => void startMinimaxAuth()}
+                        disabled={minimaxBusy}
+                      >
+                        {minimaxBusy ? '准备中…' : minimaxAuth?.authorized ? '重新授权' : '立即授权'}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {id === 'doubao' && (
                   <div className="app-mode-row">
@@ -817,8 +933,8 @@ export default function SettingsPage({
                 全屏应用运行时不会弹出倒计时，会直接静默签到；休眠、锁屏恢复后会立即补签。登录态失效或配置缺失时会单独弹出处理提醒。
               </p>
               <p>
-                Trae CN、WorkBuddy 与 MiniMax Code 使用本机客户端保存的登录态自动完成签到；Qoder 与 Qoder CN 使用你在设置中保存的个人访问令牌。
-                所有令牌只保存在本机；Qoder 令牌使用系统安全存储（DPAPI）加密，其他程序直接读取客户端登录态。
+                Trae CN、WorkBuddy 使用本机客户端保存的登录态自动完成签到；MiniMax Code 可在设置中完成一次独立授权，之后由 AutoCredit 自动续期；Qoder 与 Qoder CN 使用你在设置中保存的个人访问令牌。
+                所有令牌只保存在本机；Qoder 令牌与 MiniMax Code 独立授权都使用系统安全存储（DPAPI）加密，其他程序直接读取客户端登录态。
               </p>
             </div>
           </Section>
@@ -848,6 +964,36 @@ export default function SettingsPage({
           <div className="about-meta">
             <span>数据目录：{state.dataDir}</span>
             <span>日志目录：{state.logsDir}</span>
+          </div>
+        </div>
+      )}
+
+      {minimaxFlow && (
+        <div className="modal-backdrop" role="presentation" onClick={cancelMinimaxAuth}>
+          <div
+            className="modal-card warning-modal"
+            role="dialog"
+            aria-modal="true"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h2>授权 MiniMax Code</h2>
+            <p>浏览器已打开授权页面。确认下面的设备码后，这里会自动完成授权。</p>
+            <div className="auth-code">{minimaxFlow.userCode}</div>
+            <p className="auth-url">{minimaxFlow.verificationUri}</p>
+            <p className="auth-hint">
+              设备码约 {Math.max(1, Math.round(minimaxFlow.expiresIn / 60))} 分钟内有效，正在等待确认…
+            </p>
+            <div className="modal-actions">
+              <button className="btn ghost" onClick={cancelMinimaxAuth}>
+                取消
+              </button>
+              <button
+                className="btn primary"
+                onClick={() => void window.autoCredit.openExternal(minimaxFlow.verificationUriComplete)}
+              >
+                打开授权页面
+              </button>
+            </div>
           </div>
         </div>
       )}

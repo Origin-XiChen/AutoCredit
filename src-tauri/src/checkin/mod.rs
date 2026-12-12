@@ -1,6 +1,7 @@
 pub mod doubao;
 pub mod doubao_silent;
 pub mod minimax;
+pub mod minimax_auth;
 pub mod paths;
 pub mod qoder;
 pub mod trae;
@@ -106,7 +107,7 @@ pub struct HttpResponse {
     pub json: Option<Value>,
 }
 
-fn client() -> &'static reqwest::Client {
+pub(super) fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()

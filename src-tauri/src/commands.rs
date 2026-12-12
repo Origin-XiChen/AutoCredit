@@ -9,6 +9,7 @@ use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
 
 use crate::attention::AttentionData;
+use crate::checkin::minimax_auth;
 use crate::checkin::{adapter_for, AdapterContext};
 use crate::models::{
     app_meta, now_iso, visible_app_ids, AppConfig, AppId, BootstrapState, DetectResult,
@@ -347,6 +348,78 @@ pub fn path_pick(app: AppHandle, kind: String) -> Option<String> {
     picked
         .and_then(|path| path.into_path().ok())
         .map(|path| path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn minimax_auth_status() -> minimax_auth::AuthStatus {
+    minimax_auth::auth_status()
+}
+
+#[tauri::command]
+pub async fn minimax_auth_start(app: AppHandle) -> Result<minimax_auth::AuthStart, String> {
+    let start = minimax_auth::start_device_auth().await?;
+    let _ = app
+        .opener()
+        .open_url(start.verification_uri_complete.clone(), None::<&str>);
+    app.state::<AppState>()
+        .logger
+        .info("已发起 MiniMax Code 独立授权，请在浏览器中确认设备码");
+    Ok(start)
+}
+
+#[tauri::command]
+pub async fn minimax_auth_poll(app: AppHandle) -> Result<minimax_auth::AuthPoll, String> {
+    let poll = minimax_auth::poll_device_auth().await?;
+    if matches!(poll.state, minimax_auth::PollState::Authorized) {
+        let state = app.state::<AppState>();
+        if let Ok(mut store) = state.store.lock() {
+            store.update_runtime(
+                AppId::Minimax,
+                AppRuntimePatch {
+                    status: Some(RunStatus::Idle),
+                    message: Some("独立授权已生效，签到前自动续期".into()),
+                    today_checked_in: Some(Some(false)),
+                    probe_date: Some(None),
+                    last_attempt_date: Some(None),
+                    last_attempt_at: Some(None),
+                    attempts: Some(0),
+                    ..Default::default()
+                },
+            );
+        }
+        state.logger.info("MiniMax Code 独立授权成功");
+        emit_state(&app);
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            scheduler::probe_all(&handle, Some(vec![AppId::Minimax])).await;
+            scheduler::tick(&handle).await;
+        });
+    }
+    Ok(poll)
+}
+
+#[tauri::command]
+pub fn minimax_auth_cancel() {
+    minimax_auth::cancel_device_auth();
+}
+
+#[tauri::command]
+pub fn minimax_auth_clear(app: AppHandle) {
+    minimax_auth::clear_token();
+    let state = app.state::<AppState>();
+    if let Ok(mut store) = state.store.lock() {
+        store.update_runtime(
+            AppId::Minimax,
+            AppRuntimePatch {
+                status: Some(RunStatus::Idle),
+                message: Some("已撤销独立授权，将使用本机客户端登录态".into()),
+                user_label: Some(None),
+                ..Default::default()
+            },
+        );
+    }
+    state.logger.info("已撤销 MiniMax Code 独立授权");
+    emit_state(&app);
 }
 
 #[tauri::command]

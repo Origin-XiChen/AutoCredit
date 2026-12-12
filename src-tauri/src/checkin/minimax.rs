@@ -1,6 +1,7 @@
 //! MiniMax Code 每日签到适配器。
 //!
-//! 登录态来自 MiniMax Code 客户端写入的
+//! 优先使用 AutoCredit 自己的独立授权（`minimax_auth`），续期由本程序完成；
+//! 没有独立授权时回退到 MiniMax Code 客户端写入的
 //! `%USERPROFILE%\.minimax\auth\prod\<region>\mcode-public\auth.json`。
 //! 签到接口与客户端 `/checkin` 使用同一套 OAuth 令牌和时区参数。
 
@@ -12,6 +13,7 @@ use async_trait::async_trait;
 use reqwest::Method;
 use serde_json::Value;
 
+use super::minimax_auth::{self, AuthRegion};
 use super::paths::{expand_user_path, home_dir};
 use super::{
     is_inactive_message, pick_number, pick_string, request, Adapter, AdapterContext, Outcome,
@@ -21,9 +23,6 @@ use crate::models::{DetectResult, LocateResult, RunStatus};
 
 const STATUS_PATH: &str = "/minimax-cloud/api/v1/signin/status";
 const CLAIM_PATH: &str = "/minimax-cloud/api/v1/signin/claim";
-const HOST_CN: &str = "https://agent.minimaxi.com";
-const HOST_CN_FALLBACK: &str = "https://agent.minimax.cn";
-const HOST_GLOBAL: &str = "https://agent.minimax.io";
 const DAY_UPCOMING: i64 = 1;
 const DAY_CLAIMABLE: i64 = 2;
 const DAY_CLAIMED: i64 = 3;
@@ -31,25 +30,19 @@ const CLAIM_CREDITED: i64 = 1;
 const CLAIM_ALREADY: i64 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Region {
-    Cn,
-    Global,
-}
-
-impl Region {
-    fn hosts(self) -> &'static [&'static str] {
-        match self {
-            Region::Cn => &[HOST_CN, HOST_CN_FALLBACK],
-            Region::Global => &[HOST_GLOBAL],
-        }
-    }
+enum CredentialSource {
+    /// AutoCredit 独立授权，可自动续期。
+    Independent,
+    /// 客户端 auth.json 中的登录态。
+    App,
 }
 
 #[derive(Clone, Debug)]
 struct Credential {
     token: String,
     expires_at_ms: Option<i64>,
-    region: Region,
+    region: AuthRegion,
+    source: CredentialSource,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -104,42 +97,42 @@ fn data_dir() -> PathBuf {
     home_dir().join(".minimax")
 }
 
-fn auth_candidates() -> Vec<(PathBuf, Region)> {
+fn auth_candidates() -> Vec<(PathBuf, AuthRegion)> {
     let prod = data_dir().join("auth").join("prod");
     vec![
         (
             prod.join("cn").join("mcode-public").join("auth.json"),
-            Region::Cn,
+            AuthRegion::Cn,
         ),
         (
             prod.join("io").join("mcode-public").join("auth.json"),
-            Region::Global,
+            AuthRegion::Global,
         ),
     ]
 }
 
-fn custom_candidates(custom_path: &str) -> Vec<(PathBuf, Region)> {
+fn custom_candidates(custom_path: &str) -> Vec<(PathBuf, AuthRegion)> {
     let value = expand_user_path(custom_path);
     if value.is_empty() {
         return Vec::new();
     }
     let path = PathBuf::from(value);
     if !path.is_dir() {
-        return vec![(path, Region::Cn)];
+        return vec![(path, AuthRegion::Cn)];
     }
     let mut candidates = Vec::new();
-    for (name, region) in [("cn", Region::Cn), ("io", Region::Global)] {
+    for (name, region) in [("cn", AuthRegion::Cn), ("io", AuthRegion::Global)] {
         candidates.push((
             path.join(name).join("mcode-public").join("auth.json"),
             region,
         ));
     }
-    candidates.push((path.join("mcode-public").join("auth.json"), Region::Cn));
-    candidates.push((path.join("auth.json"), Region::Cn));
+    candidates.push((path.join("mcode-public").join("auth.json"), AuthRegion::Cn));
+    candidates.push((path.join("auth.json"), AuthRegion::Cn));
     candidates
 }
 
-fn read_credential_at(path: &Path, region: Region) -> Option<Credential> {
+fn read_credential_at(path: &Path, region: AuthRegion) -> Option<Credential> {
     let text = fs::read_to_string(path).ok()?;
     let document: Value = serde_json::from_str(&text).ok()?;
     let records = document.get("records")?.as_object()?;
@@ -167,6 +160,7 @@ fn read_credential_at(path: &Path, region: Region) -> Option<Credential> {
         token,
         expires_at_ms,
         region,
+        source: CredentialSource::App,
     })
 }
 
@@ -187,6 +181,31 @@ fn load_credential(custom_path: Option<&str>) -> Result<Credential, String> {
     Err("未找到 MiniMax Code 登录态，请先打开并登录 MiniMax Code 客户端".into())
 }
 
+/// 优先使用独立授权（临近过期时自动续期），没有独立授权时回退客户端登录态。
+async fn resolve_credential(custom_path: Option<&str>) -> Result<Credential, (RunStatus, String)> {
+    match minimax_auth::ensure_access_token().await {
+        Ok(Some(token)) => Ok(Credential {
+            token: token.access_token,
+            expires_at_ms: Some(token.expires_at_ms),
+            region: token.region,
+            source: CredentialSource::Independent,
+        }),
+        Ok(None) => load_credential(custom_path)
+            .map_err(|message| (RunStatus::NeedsSetup, message)),
+        Err(minimax_auth::EnsureError::Reauth(message)) => {
+            Err((RunStatus::NeedsAuth, message))
+        }
+        Err(minimax_auth::EnsureError::Failed(message)) => Err((
+            if is_inactive_message(&message) {
+                RunStatus::Inactive
+            } else {
+                RunStatus::Failed
+            },
+            message,
+        )),
+    }
+}
+
 fn is_expired(credential: &Credential) -> bool {
     credential
         .expires_at_ms
@@ -194,8 +213,26 @@ fn is_expired(credential: &Credential) -> bool {
         .unwrap_or(false)
 }
 
-fn expired_message() -> String {
-    "MiniMax Code 登录态已过期，请打开客户端刷新登录状态".into()
+fn expired_message(source: CredentialSource) -> String {
+    match source {
+        CredentialSource::Independent => {
+            "MiniMax Code 独立授权续期失败，请在设置中重新授权".into()
+        }
+        CredentialSource::App => {
+            "MiniMax Code 登录态已过期，请打开客户端刷新登录状态".into()
+        }
+    }
+}
+
+fn auth_message(source: CredentialSource) -> String {
+    match source {
+        CredentialSource::Independent => {
+            "MiniMax Code 独立授权已失效，请在设置中重新授权".into()
+        }
+        CredentialSource::App => {
+            "MiniMax Code 登录态已失效，请打开客户端重新登录".into()
+        }
+    }
 }
 
 fn base_ok(json: &Value) -> Result<(), String> {
@@ -295,11 +332,11 @@ async fn claim(credential: &Credential) -> Result<ClaimInfo, ApiFailure> {
     parse_claim(&json).map_err(ApiFailure::Message)
 }
 
-fn failure_outcome(failure: ApiFailure) -> Outcome {
+fn failure_outcome(failure: ApiFailure, source: CredentialSource) -> Outcome {
     match failure {
         ApiFailure::Auth => Outcome {
             status: RunStatus::NeedsAuth,
-            message: "MiniMax Code 登录态已失效，请打开客户端重新登录".into(),
+            message: auth_message(source),
             credits: None,
         },
         ApiFailure::Message(message) => Outcome {
@@ -314,12 +351,12 @@ fn failure_outcome(failure: ApiFailure) -> Outcome {
     }
 }
 
-fn failure_probe(failure: ApiFailure) -> ProbeResult {
+fn failure_probe(failure: ApiFailure, source: CredentialSource) -> ProbeResult {
     match failure {
         ApiFailure::Auth => ProbeResult {
             checked_in: false,
             status: RunStatus::NeedsAuth,
-            message: "MiniMax Code 登录态已失效，请打开客户端重新登录".into(),
+            message: auth_message(source),
             credits: None,
         },
         ApiFailure::Message(message) => ProbeResult {
@@ -335,15 +372,39 @@ fn failure_probe(failure: ApiFailure) -> ProbeResult {
     }
 }
 
+fn resolve_probe_failure(status: RunStatus, message: String) -> ProbeResult {
+    ProbeResult {
+        checked_in: false,
+        status,
+        message,
+        credits: None,
+    }
+}
+
+fn resolve_outcome_failure(status: RunStatus, message: String) -> Outcome {
+    Outcome {
+        status,
+        message,
+        credits: None,
+    }
+}
+
 pub struct MinimaxAdapter;
 
 #[async_trait]
 impl Adapter for MinimaxAdapter {
     fn readiness(&self, ctx: &AdapterContext) -> Readiness {
+        if minimax_auth::load_token().is_some() {
+            return Readiness {
+                ready: true,
+                message: "已使用独立授权，签到前自动续期".into(),
+                status: None,
+            };
+        }
         match load_credential(ctx.custom_path.as_deref()) {
             Ok(credential) if is_expired(&credential) => Readiness {
                 ready: false,
-                message: expired_message(),
+                message: expired_message(credential.source),
                 status: Some(RunStatus::NeedsAuth),
             },
             Ok(_) => Readiness {
@@ -360,55 +421,24 @@ impl Adapter for MinimaxAdapter {
     }
 
     async fn detect(&self, ctx: AdapterContext) -> DetectResult {
-        let credential = match load_credential(ctx.custom_path.as_deref()) {
-            Ok(credential) => credential,
-            Err(message) => {
-                return DetectResult {
-                    ok: false,
-                    message,
-                    user_label: None,
-                }
-            }
-        };
-        if is_expired(&credential) {
-            return DetectResult {
-                ok: false,
-                message: expired_message(),
-                user_label: None,
-            };
-        }
         let probe = self.probe(ctx).await;
-        if matches!(probe.status, RunStatus::NeedsAuth | RunStatus::NeedsSetup) {
-            return DetectResult {
-                ok: false,
-                message: probe.message,
-                user_label: None,
-            };
-        }
         DetectResult {
-            ok: true,
+            ok: !matches!(probe.status, RunStatus::NeedsAuth | RunStatus::NeedsSetup),
             message: probe.message,
             user_label: None,
         }
     }
 
     async fn probe(&self, ctx: AdapterContext) -> ProbeResult {
-        let credential = match load_credential(ctx.custom_path.as_deref()) {
+        let credential = match resolve_credential(ctx.custom_path.as_deref()).await {
             Ok(credential) => credential,
-            Err(message) => {
-                return ProbeResult {
-                    checked_in: false,
-                    status: RunStatus::NeedsSetup,
-                    message,
-                    credits: None,
-                }
-            }
+            Err((status, message)) => return resolve_probe_failure(status, message),
         };
         if is_expired(&credential) {
             return ProbeResult {
                 checked_in: false,
                 status: RunStatus::NeedsAuth,
-                message: expired_message(),
+                message: expired_message(credential.source),
                 credits: None,
             };
         }
@@ -434,32 +464,26 @@ impl Adapter for MinimaxAdapter {
                     },
                 }
             }
-            Err(failure) => failure_probe(failure),
+            Err(failure) => failure_probe(failure, credential.source),
         }
     }
 
     async fn check_in(&self, ctx: AdapterContext) -> Outcome {
-        let credential = match load_credential(ctx.custom_path.as_deref()) {
+        let credential = match resolve_credential(ctx.custom_path.as_deref()).await {
             Ok(credential) => credential,
-            Err(message) => {
-                return Outcome {
-                    status: RunStatus::NeedsSetup,
-                    message,
-                    credits: None,
-                }
-            }
+            Err((status, message)) => return resolve_outcome_failure(status, message),
         };
         if is_expired(&credential) {
             return Outcome {
                 status: RunStatus::NeedsAuth,
-                message: expired_message(),
+                message: expired_message(credential.source),
                 credits: None,
             };
         }
 
         let status = match fetch_status(&credential).await {
             Ok(status) => status,
-            Err(failure) => return failure_outcome(failure),
+            Err(failure) => return failure_outcome(failure, credential.source),
         };
         if status.claimed() {
             return Outcome {
@@ -506,7 +530,7 @@ impl Adapter for MinimaxAdapter {
                     }
                 }
             }
-            Err(failure) => failure_outcome(failure),
+            Err(failure) => failure_outcome(failure, credential.source),
         }
     }
 

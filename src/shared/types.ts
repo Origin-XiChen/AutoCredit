@@ -180,6 +180,32 @@ export interface LocateResult {
   exePath?: string
 }
 
+/** MiniMax Code 独立 OAuth 授权的当前状态。 */
+export interface MinimaxAuthStatus {
+  authorized: boolean
+  region?: 'cn' | 'global' | null
+  expiresAtMs?: number | null
+  canRefresh: boolean
+}
+
+/** 设备码授权开始后返回的信息。 */
+export interface MinimaxAuthStart {
+  userCode: string
+  verificationUri: string
+  verificationUriComplete: string
+  expiresIn: number
+  interval: number
+  region: 'cn' | 'global'
+}
+
+export type MinimaxAuthState = 'pending' | 'authorized' | 'denied' | 'expired' | 'error'
+
+export interface MinimaxAuthPollResult {
+  state: MinimaxAuthState
+  message?: string | null
+}
+
+
 export interface AppInfo {
   version: string
   dataDir: string
@@ -223,6 +249,11 @@ export interface AutoCreditApi {
   updateApp(id: AppId, patch: Partial<AppConfig>): Promise<void>
   savePat(id: AppId, pat: string): Promise<SavePatResult>
   clearPat(id: AppId): Promise<void>
+  minimaxAuthStatus?(): Promise<MinimaxAuthStatus>
+  minimaxAuthStart?(): Promise<MinimaxAuthStart>
+  minimaxAuthPoll?(): Promise<MinimaxAuthPollResult>
+  minimaxAuthCancel?(): Promise<void>
+  minimaxAuthClear?(): Promise<void>
   detect(id: AppId): Promise<DetectResult>
   locateApp(id: AppId): Promise<LocateResult>
   pickPath(kind: 'file' | 'directory'): Promise<string | null>

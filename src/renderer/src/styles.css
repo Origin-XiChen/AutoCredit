@@ -2131,6 +2131,40 @@ a {
   color: var(--text-3);
 }
 
+.app-mode-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.auth-code {
+  margin: 14px 0 6px;
+  padding: 12px 0;
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-align: center;
+  user-select: text;
+}
+
+.auth-url {
+  font-size: 11px;
+  color: var(--text-3);
+  word-break: break-all;
+  text-align: center;
+}
+
+.auth-hint {
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
 .modal-card.warning-modal {
   width: min(460px, calc(100vw - 48px));
   text-align: left;
