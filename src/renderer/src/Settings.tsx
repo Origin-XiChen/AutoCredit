@@ -32,6 +32,8 @@ interface SettingsPageProps {
   onTabChange: (tab: SettingsTab) => void
   focusApp?: AppId
   onFocusHandled: () => void
+  updateStatus: UpdateStatus | null
+  onCheckUpdates: () => Promise<void>
   onToggleMaster: (next: boolean) => void | Promise<void>
   masterBusy: boolean
   onUpdateSettings: (patch: Partial<GlobalSettings>) => void | Promise<void>
@@ -352,6 +354,8 @@ export default function SettingsPage({
   onTabChange,
   focusApp,
   onFocusHandled,
+  updateStatus,
+  onCheckUpdates,
   onToggleMaster,
   masterBusy,
   onUpdateSettings,
@@ -368,7 +372,6 @@ export default function SettingsPage({
 }: SettingsPageProps) {
   const [highlight, setHighlight] = useState<AppId | undefined>()
   const [checkingUpdate, setCheckingUpdate] = useState(false)
-  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null)
   const [doubaoWarning, setDoubaoWarning] = useState(false)
   const [minimaxAuth, setMinimaxAuth] = useState<MinimaxAuthStatus | null>(null)
   const [minimaxFlow, setMinimaxFlow] = useState<MinimaxAuthStart | null>(null)
@@ -376,6 +379,8 @@ export default function SettingsPage({
   const rowRefs = useRef<Record<string, HTMLElement | null>>({})
   const notifyRef = useRef(notify)
   notifyRef.current = notify
+  const onFocusHandledRef = useRef(onFocusHandled)
+  onFocusHandledRef.current = onFocusHandled
   const { settings } = state
   const appIds = visibleAppIds(settings)
 
@@ -430,20 +435,20 @@ export default function SettingsPage({
     }
   }, [minimaxFlow])
 
-  useEffect(() => window.autoCredit.onUpdateStatus(setUpdateStatus), [])
-
   useEffect(() => {
     if (!focusApp || tab !== 'apps') return
     const node = rowRefs.current[focusApp]
-    if (node) {
-      node.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      setHighlight(focusApp)
-      const timer = setTimeout(() => setHighlight(undefined), 2200)
-      onFocusHandled()
-      return () => clearTimeout(timer)
-    }
-    return undefined
-  }, [focusApp, tab, onFocusHandled])
+    if (!node) return
+    node.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    setHighlight(focusApp)
+    onFocusHandledRef.current()
+  }, [focusApp, tab])
+
+  useEffect(() => {
+    if (!highlight) return
+    const timer = setTimeout(() => setHighlight(undefined), 2200)
+    return () => clearTimeout(timer)
+  }, [highlight])
 
   const copyPath = async (path: string): Promise<void> => {
     try {
@@ -496,7 +501,7 @@ export default function SettingsPage({
   const checkUpdates = async (): Promise<void> => {
     setCheckingUpdate(true)
     try {
-      await window.autoCredit.checkUpdates()
+      await onCheckUpdates()
     } finally {
       setCheckingUpdate(false)
     }

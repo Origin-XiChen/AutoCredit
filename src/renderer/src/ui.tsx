@@ -163,7 +163,10 @@ export function Switch({
 
   // 快速完成的开关不闪黄，超过 120ms 仍未完成才显示待处理状态。
   useEffect(() => {
-    if (!pending) return undefined
+    if (!pending) {
+      setShowPending(false)
+      return undefined
+    }
     const timer = setTimeout(() => setShowPending(true), 120)
     return () => clearTimeout(timer)
   }, [pending])
@@ -251,6 +254,16 @@ export function localDateKey(date = new Date()): string {
   return `${y}-${m}-${d}`
 }
 
+export function checkinDateKey(resetHour = 0, date = new Date()): string {
+  if (resetHour <= 0) return localDateKey(date)
+  const shifted = new Date(date.getTime() - resetHour * 3_600_000)
+  return localDateKey(shifted)
+}
+
+export function appCheckinDateKey(id: AppId, date = new Date()): string {
+  return checkinDateKey(APP_META[id]?.checkinResetHour ?? 0, date)
+}
+
 export function formatClock(iso?: string): string {
   if (!iso) return '—'
   const date = new Date(iso)
@@ -288,7 +301,7 @@ export function nextRunText(id: AppId, state: BootstrapState): string {
   if (!state.apps[id].enabled) return '已关闭'
   const runtime = state.runtime[id]
   const time = scheduleTime(id, state)
-  const today = localDateKey()
+  const today = appCheckinDateKey(id)
   if (runtime.lastSuccessDate === today || (runtime.probeDate === today && runtime.todayCheckedIn)) {
     return `明天 ${time}`
   }
@@ -301,10 +314,10 @@ export function nextRunText(id: AppId, state: BootstrapState): string {
 }
 
 export function checkedInCount(state: BootstrapState): number {
-  const today = localDateKey()
   return visibleAppIds(state.settings).filter((id) => {
     if (!state.apps[id].enabled) return false
     const runtime = state.runtime[id]
+    const today = appCheckinDateKey(id)
     return runtime.lastSuccessDate === today || (runtime.probeDate === today && runtime.todayCheckedIn)
   }).length
 }
@@ -319,9 +332,9 @@ export function enabledCount(state: BootstrapState): number {
 }
 
 export function totalCredits(state: BootstrapState): number {
-  const today = localDateKey()
   return visibleAppIds(state.settings).reduce((sum, id) => {
     const runtime = state.runtime[id]
+    const today = appCheckinDateKey(id)
     const done = runtime.lastSuccessDate === today
     return sum + (done && runtime.credits ? runtime.credits : 0)
   }, 0)

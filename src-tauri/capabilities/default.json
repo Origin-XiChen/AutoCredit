@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for AutoCredit windows",
-  "windows": ["main", "popup"],
+  "windows": ["main", "popup", "attention", "doubao-prompt"],
   "permissions": ["core:default"]
 }

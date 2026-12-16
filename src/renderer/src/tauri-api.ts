@@ -23,10 +23,12 @@ import type {
 function subscribe<T>(event: string, callback: (payload: T) => void): () => void {
   let disposed = false
   let unlisten: (() => void) | undefined
-  void listen<T>(event, (payload) => callback(payload.payload)).then((fn) => {
-    if (disposed) fn()
-    else unlisten = fn
-  })
+  void listen<T>(event, (payload) => callback(payload.payload))
+    .then((fn) => {
+      if (disposed) fn()
+      else unlisten = fn
+    })
+    .catch(() => {})
   return () => {
     disposed = true
     unlisten?.()
@@ -57,7 +59,7 @@ export function installTauriApi(): void {
     pickPath: (kind: 'file' | 'directory') => invoke<string | null>('path_pick', { kind }),
     probeAll: () => invoke('probe_all'),
     runNow: (ids?: AppId[]) => invoke('run_now', { ids }),
-    checkUpdates: () => invoke('update_check'),
+    checkUpdates: () => invoke('update_check', { manual: true }),
     testUpdateMirrors: () => invoke<UpdateMirror[]>('update_mirrors'),
     downloadUpdate: (mirrorId: string) => invoke('update_download', { mirrorId }),
     fetchReleaseNotes: (version: string) => invoke<string>('release_notes', { version }),

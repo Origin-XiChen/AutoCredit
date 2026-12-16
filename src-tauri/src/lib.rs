@@ -72,7 +72,7 @@ pub fn run() {
                         .network_online
                         .load(Ordering::Relaxed);
                     if online {
-                        commands::update_check(update_handle.clone()).await;
+                        commands::update_check(update_handle.clone(), Some(false)).await;
                         tokio::time::sleep(std::time::Duration::from_secs(4 * 60 * 60)).await;
                     } else {
                         // 离线时稍后重试，避免反复上报检查失败。

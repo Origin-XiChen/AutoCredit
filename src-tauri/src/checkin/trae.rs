@@ -558,7 +558,10 @@ impl Adapter for TraeAdapter {
             };
         }
         let probe = self.probe(ctx).await;
-        if probe.status == RunStatus::NeedsAuth {
+        if matches!(
+            probe.status,
+            RunStatus::NeedsAuth | RunStatus::NeedsSetup | RunStatus::Failed
+        ) {
             return DetectResult {
                 ok: false,
                 message: probe.message,

@@ -12,7 +12,7 @@ use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine;
 use percent_encoding::percent_decode_str;
-use rusqlite::OpenFlags;
+use rusqlite::{Connection, DatabaseName};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -287,23 +287,28 @@ async fn claim(jar: &CookieJar) -> Result<Claim, SilentError> {
             }
         }
     }
-    if value
-        .pointer("/data/checked_in")
-        .and_then(Value::as_bool)
-        == Some(false)
-    {
+    let data = value.get("data");
+    let checked = data
+        .and_then(|data| data.get("checked_in"))
+        .and_then(Value::as_bool);
+    let reward_amount = data
+        .and_then(|data| data.get("reward_amount"))
+        .and_then(Value::as_i64);
+    let continuous_days = data
+        .and_then(|data| data.get("continuous_days"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    // 只有响应明确确认签到成功（checked_in=true 或带奖励/连续天数）才算完成，
+    // 避免接口结构变化或空 data 被误判为成功而漏签。
+    let confirmed = checked == Some(true) || reward_amount.is_some() || continuous_days > 0;
+    if checked == Some(false) || !confirmed {
         return Err(SilentError::Other(
             "豆包未确认签到完成，请稍后重试".into(),
         ));
     }
     Ok(Claim::Signed {
-        credits: value
-            .pointer("/data/reward_amount")
-            .and_then(Value::as_i64),
-        days: value
-            .pointer("/data/continuous_days")
-            .and_then(Value::as_i64)
-            .unwrap_or(0),
+        credits: reward_amount,
+        days: continuous_days,
     })
 }
 
@@ -467,6 +472,7 @@ fn load_cookie_jar() -> Result<CookieJar, SilentError> {
     let key = master_key(&local_state)
         .ok_or_else(|| SilentError::CookieUnreadable("无法解密 Cookie 密钥".into()))?;
     let (device_id, install_id, pc_version) = device_info(&local_state, &data_dir);
+    let mut unreadable: Option<String> = None;
     for profile in profile_names(&data_dir, &local_state) {
         let mut paths = vec![
             data_dir.join(&profile).join("Network").join("Cookies"),
@@ -479,11 +485,17 @@ fn load_cookie_jar() -> Result<CookieJar, SilentError> {
             }
             let bytes = match read_db_bytes(&path, &profile) {
                 Ok(bytes) => bytes,
-                Err(error) => return Err(SilentError::CookieUnreadable(error)),
+                Err(error) => {
+                    unreadable.get_or_insert(error);
+                    continue;
+                }
             };
             let cookies = match cookies_from_db(&bytes, &key) {
                 Ok(cookies) => cookies,
-                Err(error) => return Err(SilentError::CookieUnreadable(error)),
+                Err(error) => {
+                    unreadable.get_or_insert(error);
+                    continue;
+                }
             };
             if !cookies.contains_key("sessionid") && !cookies.contains_key("sessionid_ss") {
                 continue;
@@ -497,6 +509,9 @@ fn load_cookie_jar() -> Result<CookieJar, SilentError> {
                 pc_version,
             });
         }
+    }
+    if let Some(error) = unreadable {
+        return Err(SilentError::CookieUnreadable(error));
     }
     Err(SilentError::MissingCookie)
 }
@@ -590,63 +605,85 @@ fn master_key(local_state: &Value) -> Option<Vec<u8>> {
 }
 
 fn cookies_from_db(bytes: &[u8], key: &[u8]) -> Result<HashMap<String, String>, String> {
-    let temp = std::env::temp_dir().join(format!(
-        "autocredit-doubao-{}-{}.sqlite",
-        std::process::id(),
-        rand::random::<u64>()
-    ));
-    fs::write(&temp, bytes).map_err(|error| format!("无法写入临时数据库：{error}"))?;
-    let result = (|| {
-        let connection =
-            rusqlite::Connection::open_with_flags(&temp, OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .map_err(|error| format!("无法打开 Cookie 数据库：{error}"))?;
-        let mut statement = connection
-            .prepare(
-                "SELECT host_key, name, value, encrypted_value FROM cookies \
-                 WHERE host_key LIKE '%doubao.com%'",
-            )
-            .map_err(|error| format!("无法查询 Cookie 数据库：{error}"))?;
-        let rows = statement
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, Option<Vec<u8>>>(3)?,
-                ))
-            })
-            .map_err(|error| format!("无法读取 Cookie 行：{error}"))?;
-        let mut best: HashMap<String, (usize, String)> = HashMap::new();
-        for row in rows.flatten() {
-            let (host, name, plain, encrypted) = row;
-            let value = match plain.filter(|value| !value.is_empty()) {
-                Some(value) => Some(value),
-                None => encrypted
-                    .as_deref()
-                    .and_then(|value| decrypt_cookie(value, key)),
-            };
-            let Some(value) = value.filter(|value| !value.is_empty()) else {
-                continue;
-            };
-            let host_len = host.len();
-            if best
-                .get(&name)
-                .map(|(length, _)| host_len >= *length)
-                .unwrap_or(true)
-            {
-                best.insert(name, (host_len, value));
-            }
+    if bytes.is_empty() {
+        return Err("Cookie 数据库为空".into());
+    }
+    if bytes.len() > i32::MAX as usize {
+        return Err("Cookie 数据库过大".into());
+    }
+    let mut connection =
+        Connection::open_in_memory().map_err(|error| format!("无法打开 Cookie 数据库：{error}"))?;
+    // 直接在内存中反序列化数据库镜像，Cookie 不写入磁盘。
+    let ptr = unsafe { rusqlite::ffi::sqlite3_malloc(bytes.len() as i32) };
+    if ptr.is_null() {
+        return Err("无法分配 Cookie 数据库内存".into());
+    }
+    let data = unsafe {
+        let dst = ptr as *mut u8;
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
+        // SQLite 内存反序列化不支持 WAL 头部，会把读取版本 2 当成需要打开 -wal 文件；
+        // 这里只读取镜像内容，将头部归一为回滚日志格式后再反序列化。
+        if bytes.len() >= 20 && (*dst.add(18) == 2 || *dst.add(19) == 2) {
+            *dst.add(18) = 1;
+            *dst.add(19) = 1;
         }
-        Ok(best
-            .into_iter()
-            .map(|(name, (_, value))| (name, value))
-            .collect::<HashMap<_, _>>())
-    })();
-    let _ = fs::remove_file(&temp);
-    result
+        rusqlite::serialize::OwnedData::from_raw_nonnull(
+            std::ptr::NonNull::new(dst).expect("sqlite allocation"),
+            bytes.len(),
+        )
+    };
+    connection
+        .deserialize(DatabaseName::Main, data, true)
+        .map_err(|error| format!("无法打开 Cookie 数据库：{error}"))?;
+    let mut statement = connection
+        .prepare(
+            "SELECT host_key, name, value, encrypted_value FROM cookies \
+             WHERE host_key LIKE '%doubao.com%'",
+        )
+        .map_err(|error| format!("无法查询 Cookie 数据库：{error}"))?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<Vec<u8>>>(3)?,
+            ))
+        })
+        .map_err(|error| format!("无法读取 Cookie 行：{error}"))?;
+    let mut best: HashMap<String, (usize, String)> = HashMap::new();
+    let mut total_rows = 0usize;
+    for row in rows.flatten() {
+        total_rows += 1;
+        let (host, name, plain, encrypted) = row;
+        let value = match plain.filter(|value| !value.is_empty()) {
+            Some(value) => Some(value),
+            None => encrypted
+                .as_deref()
+                .and_then(|value| decrypt_cookie(value, key, &host)),
+        };
+        let Some(value) = value.filter(|value| !value.is_empty()) else {
+            continue;
+        };
+        let host_len = host.len();
+        if best
+            .get(&name)
+            .map(|(length, _)| host_len >= *length)
+            .unwrap_or(true)
+        {
+            best.insert(name, (host_len, value));
+        }
+    }
+    if best.is_empty() && total_rows > 0 {
+        return Err("Cookie 解密失败，可能为客户端新版加密格式或登录态已失效".into());
+    }
+    Ok(best
+        .into_iter()
+        .map(|(name, (_, value))| (name, value))
+        .collect::<HashMap<_, _>>())
 }
 
-fn decrypt_cookie(value: &[u8], key: &[u8]) -> Option<String> {
+fn decrypt_cookie(value: &[u8], key: &[u8], host: &str) -> Option<String> {
     if value.len() >= 3 && (&value[..3] == b"v10" || &value[..3] == b"v11") {
         if value.len() < 3 + 12 + 16 {
             return None;
@@ -655,7 +692,12 @@ fn decrypt_cookie(value: &[u8], key: &[u8]) -> Option<String> {
         let nonce = Nonce::from_slice(&value[3..15]);
         let plain = cipher.decrypt(nonce, &value[15..]).ok()?;
         let bytes = if plain.len() > 32 {
-            &plain[32..]
+            let host_hash = Sha256::digest(host.as_bytes());
+            if plain[..32] == host_hash[..] {
+                &plain[32..]
+            } else {
+                plain.as_slice()
+            }
         } else {
             plain.as_slice()
         };
@@ -807,6 +849,7 @@ fn hot_copy_cookie_db(profile: &str) -> Result<Vec<u8>, String> {
 
     let needle = format!("\\{}\\network\\cookies", profile.to_lowercase());
     let current = unsafe { GetCurrentProcess() };
+    let mut last_error: Option<String> = None;
     for pid in pids {
         let process = unsafe { OpenProcess(PROCESS_DUP_HANDLE, 0, pid) };
         if process.is_null() {
@@ -838,9 +881,10 @@ fn hot_copy_cookie_db(profile: &str) -> Result<Vec<u8>, String> {
                         0,
                     );
                     if length > 0 && length < buffer.len() as u32 {
+                        // 精确匹配 Cookies 文件，避免命中 Cookies-wal / Cookies-journal。
                         String::from_utf16_lossy(&buffer[..length as usize])
                             .to_lowercase()
-                            .contains(&needle)
+                            .ends_with(&needle)
                     } else {
                         false
                     }
@@ -863,17 +907,22 @@ fn hot_copy_cookie_db(profile: &str) -> Result<Vec<u8>, String> {
                     .map_err(|error| error.to_string())?;
                 Ok::<_, String>(())
             })();
-            unsafe {
-                CloseHandle(process);
+            drop(file);
+            match result {
+                Ok(()) => {
+                    unsafe {
+                        CloseHandle(process);
+                    }
+                    return Ok(bytes);
+                }
+                Err(error) => {
+                    last_error = Some(format!("读取豆包 Cookie 数据库失败：{error}"));
+                }
             }
-            return match result {
-                Ok(()) => Ok(bytes),
-                Err(error) => Err(format!("读取豆包 Cookie 数据库失败：{error}")),
-            };
         }
         unsafe {
             CloseHandle(process);
         }
     }
-    Err("豆包正在运行，但未能读取 Cookie 数据库".into())
+    Err(last_error.unwrap_or_else(|| "豆包正在运行，但未能读取 Cookie 数据库".into()))
 }

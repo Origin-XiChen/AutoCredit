@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 /// 展开 %VAR%、~ 和资源管理器复制路径时带上的引号。
 pub fn expand_user_path(input: &str) -> String {
     let mut value = input.trim().to_string();
-    if (value.starts_with('"') && value.ends_with('"'))
-        || (value.starts_with('\'') && value.ends_with('\''))
+    if value.len() >= 2
+        && ((value.starts_with('"') && value.ends_with('"'))
+            || (value.starts_with('\'') && value.ends_with('\'')))
     {
         value = value[1..value.len() - 1].trim().to_string();
     }

@@ -104,7 +104,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                 let _ = tauri::Emitter::emit(app, "ui:settings-about", ());
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    commands::update_check(app).await;
+                    commands::update_check(app, Some(true)).await;
                 });
             }
             "quit" => {

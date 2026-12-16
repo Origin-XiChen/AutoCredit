@@ -60,6 +60,10 @@ pub async fn settings_update(app: AppHandle, patch: Value) {
         if developer_mode == Some(false) {
             store.update_settings(serde_json::json!({ "doubaoSilent": false }));
         }
+        // 开发者模式关闭时禁止保留或开启豆包静默签到。
+        if !store.settings().developer_mode && store.settings().doubao_silent {
+            store.update_settings(serde_json::json!({ "doubaoSilent": false }));
+        }
         if developer_mode == Some(false) && store.app(AppId::Doubao).enabled {
             store.update_app(AppId::Doubao, serde_json::json!({ "enabled": false }));
             state
@@ -230,9 +234,9 @@ pub async fn pat_save(app: AppHandle, id: String, pat: String) -> SavePatResult 
             .warn(format!("{}：{}", app_meta(id).name, message), Some(id));
     }
     emit_state(&app);
+    crate::attention::sync(&app);
 
     if ok {
-        crate::attention::sync(&app);
         let app_handle = app.clone();
         tauri::async_runtime::spawn(async move {
             scheduler::probe_all(&app_handle, Some(vec![id])).await;
@@ -268,6 +272,7 @@ pub fn pat_clear(app: AppHandle, id: String) {
         .logger
         .info_app(format!("已清除 {} 个人访问令牌", app_meta(id).name), id);
     emit_state(&app);
+    crate::attention::sync(&app);
 }
 
 #[tauri::command]
@@ -389,6 +394,7 @@ pub async fn minimax_auth_poll(app: AppHandle) -> Result<minimax_auth::AuthPoll,
         }
         state.logger.info("MiniMax Code 独立授权成功");
         emit_state(&app);
+        crate::attention::sync(&app);
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
             scheduler::probe_all(&handle, Some(vec![AppId::Minimax])).await;
@@ -420,6 +426,7 @@ pub fn minimax_auth_clear(app: AppHandle) {
     }
     state.logger.info("已撤销 MiniMax Code 独立授权");
     emit_state(&app);
+    crate::attention::sync(&app);
 }
 
 #[tauri::command]
@@ -619,14 +626,11 @@ fn update_failure(app: &AppHandle, version: &str, notes: &Option<String>, messag
     message
 }
 
-async fn check_mirror_update(
+async fn check_update_endpoint(
     app: &AppHandle,
-    prefix: &str,
+    endpoint: &str,
 ) -> Result<Option<tauri_plugin_updater::Update>, String> {
-    let endpoint = format!(
-        "{prefix}https://github.com/Origin-XiChen/AutoCredit/releases/latest/download/latest.json"
-    );
-    let url = tauri::Url::parse(&endpoint).map_err(|error| error.to_string())?;
+    let url = tauri::Url::parse(endpoint).map_err(|error| error.to_string())?;
     let updater = app
         .updater_builder()
         .endpoints(vec![url])
@@ -637,10 +641,94 @@ async fn check_mirror_update(
     updater.check().await.map_err(|error| error.to_string())
 }
 
+fn extract_latest_tag(atom: &str) -> Option<String> {
+    let entry = &atom[atom.find("<entry>")?..];
+    let entry = entry
+        .find("</entry>")
+        .map(|end| &entry[..end])
+        .unwrap_or(entry);
+    let marker = "/releases/tag/";
+    let index = entry.find(marker)? + marker.len();
+    let rest = &entry[index..];
+    let end = rest
+        .find(|ch: char| ch == '"' || ch == '\'' || ch == '<' || ch.is_whitespace())
+        .unwrap_or(rest.len());
+    let tag = &rest[..end];
+    if !tag.is_empty()
+        && tag
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
+    {
+        Some(tag.to_string())
+    } else {
+        None
+    }
+}
+
+async fn fetch_atom_tag(client: &reqwest::Client, url: String) -> Result<String, ()> {
+    let response = client.get(url).send().await.map_err(|_| ())?;
+    if !response.status().is_success() {
+        return Err(());
+    }
+    let text = response.text().await.map_err(|_| ())?;
+    extract_latest_tag(&text).ok_or(())
+}
+
+/// 通过 releases.atom 获取最新发布的标签（包含预发布版本）。
+async fn latest_release_tag() -> Option<String> {
+    let client = reqwest::Client::builder()
+        .user_agent("AutoCredit")
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(8))
+        .build()
+        .ok()?;
+    let base = "https://github.com/Origin-XiChen/AutoCredit/releases.atom";
+    let mut urls = vec![base.to_string()];
+    urls.extend(
+        MIRRORS
+            .iter()
+            .filter_map(|mirror| mirror.prefix)
+            .map(|prefix| format!("{prefix}{base}")),
+    );
+    let futures = urls.into_iter().map(|url| {
+        let client = client.clone();
+        Box::pin(async move { fetch_atom_tag(&client, url).await })
+    });
+    futures_util::future::select_ok(futures)
+        .await
+        .ok()
+        .map(|(tag, _)| tag)
+}
+
 /// 优先直连 GitHub，失败时并行尝试镜像，取最先成功的结果。
 async fn check_for_update(
     app: &AppHandle,
+    allow_prerelease: bool,
 ) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    if allow_prerelease {
+        if let Some(tag) = latest_release_tag().await {
+            let base = format!(
+                "https://github.com/Origin-XiChen/AutoCredit/releases/download/{tag}/latest.json"
+            );
+            let endpoints = std::iter::once(base.clone())
+                .chain(
+                    MIRRORS
+                        .iter()
+                        .filter_map(|mirror| mirror.prefix)
+                        .map(|prefix| format!("{prefix}{base}")),
+                )
+                .collect::<Vec<_>>();
+            let futures = endpoints.into_iter().map(|endpoint| {
+                let app = app.clone();
+                Box::pin(async move { check_update_endpoint(&app, &endpoint).await })
+            });
+            if let Ok((result, _)) = futures_util::future::select_ok(futures).await {
+                if result.is_some() {
+                    return Ok(result);
+                }
+            }
+        }
+    }
     let default_check = app
         .updater_builder()
         .timeout(Duration::from_secs(8))
@@ -653,19 +741,15 @@ async fn check_for_update(
         Err(error) => error.to_string(),
     };
 
-    let prefixes = [
-        "https://ghproxy.net/",
-        "https://ghfast.top/",
-        "https://gh-proxy.com/",
-        "https://ghproxy.cc/",
-        "https://gh-proxy.org/",
-        "https://github.moeyy.xyz/",
-    ];
-    let futures = prefixes.iter().map(|prefix| {
-        let app = app.clone();
-        let prefix = (*prefix).to_string();
-        Box::pin(async move { check_mirror_update(&app, &prefix).await })
-    });
+    let base = "https://github.com/Origin-XiChen/AutoCredit/releases/latest/download/latest.json";
+    let futures = MIRRORS
+        .iter()
+        .filter_map(|mirror| mirror.prefix)
+        .map(|prefix| {
+            let app = app.clone();
+            let endpoint = format!("{prefix}{base}");
+            Box::pin(async move { check_update_endpoint(&app, &endpoint).await })
+        });
     match futures_util::future::select_ok(futures).await {
         Ok((result, _)) => Ok(result),
         Err(_) => Err(last_error),
@@ -949,7 +1033,8 @@ pub async fn update_download(app: AppHandle, mirror_id: String) -> Result<(), St
 }
 
 #[tauri::command]
-pub async fn update_check(app: AppHandle) {
+pub async fn update_check(app: AppHandle, manual: Option<bool>) {
+    let manual = manual != Some(false);
     let state = app.state::<AppState>();
     if !state.is_packaged {
         let _ = app.emit(
@@ -967,18 +1052,25 @@ pub async fn update_check(app: AppHandle) {
     // 串行化更新检查，避免定时检查与手动检查同时下载。
     let _guard = state.update_lock.lock().await;
 
-    let _ = app.emit(
-        "update:status",
-        UpdateStatus {
-            phase: UpdatePhase::Checking,
-            message: "正在检查更新…".into(),
-            version: None,
-            notes: None,
-            progress: None,
-        },
-    );
+    if manual {
+        let _ = app.emit(
+            "update:status",
+            UpdateStatus {
+                phase: UpdatePhase::Checking,
+                message: "正在检查更新…".into(),
+                version: None,
+                notes: None,
+                progress: None,
+            },
+        );
+    }
 
-    match check_for_update(&app).await {
+    let allow_prerelease = state
+        .store
+        .lock()
+        .map(|store| store.settings().allow_prerelease)
+        .unwrap_or(false);
+    match check_for_update(&app, allow_prerelease).await {
         Ok(Some(update)) => {
             let version = update.version.clone();
             let notes = update.body.clone();
@@ -1031,29 +1123,36 @@ pub async fn update_check(app: AppHandle) {
                 .info(format!("发现新版本 {version}，等待选择下载镜像"));
         }
         Ok(None) => {
-            let version = app.package_info().version.to_string();
-            let _ = app.emit(
-                "update:status",
-                UpdateStatus {
-                    phase: UpdatePhase::Latest,
-                    message: format!("当前已是最新版本（{version}）"),
-                    version: Some(version),
-                    notes: None,
-                    progress: None,
-                },
-            );
+            if manual {
+                let version = app.package_info().version.to_string();
+                let _ = app.emit(
+                    "update:status",
+                    UpdateStatus {
+                        phase: UpdatePhase::Latest,
+                        message: format!("当前已是最新版本（{version}）"),
+                        version: Some(version),
+                        notes: None,
+                        progress: None,
+                    },
+                );
+            }
         }
         Err(error) => {
-            let _ = app.emit(
-                "update:status",
-                UpdateStatus {
-                    phase: UpdatePhase::Error,
-                    message: format!("检查更新失败：{error}"),
-                    version: None,
-                    notes: None,
-                    progress: None,
-                },
-            );
+            if manual {
+                let _ = app.emit(
+                    "update:status",
+                    UpdateStatus {
+                        phase: UpdatePhase::Error,
+                        message: format!("检查更新失败：{error}"),
+                        version: None,
+                        notes: None,
+                        progress: None,
+                    },
+                );
+            } else {
+                // 后台自动检查失败只记录日志，不打断用户。
+                state.logger.warn(format!("后台检查更新失败：{error}"), None);
+            }
         }
     }
 }
@@ -1071,11 +1170,17 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
         .update_bytes
         .lock()
         .map_err(|_| "更新状态不可用".to_string())?
-        .take()
+        .clone()
         .ok_or_else(|| "更新尚未下载完成".to_string())?;
     update
         .install(bytes)
         .map_err(|error| format!("安装失败：{error}"))?;
+    if let Ok(mut guard) = state.update_bytes.lock() {
+        *guard = None;
+    }
+    if let Ok(mut guard) = state.update_ready_version.lock() {
+        *guard = None;
+    }
     Ok(())
 }
 

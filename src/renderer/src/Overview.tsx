@@ -14,11 +14,11 @@ import {
   STATUS_META,
   StatusPill,
   Switch,
+  appCheckinDateKey,
   checkedInCount,
   enabledCount,
   formatFullDate,
   formatLastSuccess,
-  localDateKey,
   nextRunText,
   scheduleTime,
   totalCredits,
@@ -40,12 +40,12 @@ interface OverviewProps {
 
 function overallNext(state: BootstrapState): string {
   if (!state.settings.masterEnabled) return '已暂停'
-  const today = localDateKey()
   const pending = visibleAppIds(state.settings).filter((id) => {
     if (!state.apps[id].enabled) return false
     const runtime = state.runtime[id]
     // 国际版、不在活动期等不可签到的程序不参与补签计时
     if (runtime.status === 'unavailable' || runtime.status === 'inactive') return false
+    const today = appCheckinDateKey(id)
     return !(runtime.lastSuccessDate === today || (runtime.probeDate === today && runtime.todayCheckedIn))
   })
   if (!pending.length) return '明日'

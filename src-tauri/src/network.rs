@@ -39,7 +39,11 @@ pub fn start(app: AppHandle) {
                 }
             }
             if online {
-                crate::scheduler::probe_all(&app, None).await;
+                // 状态探测独立执行，避免慢请求阻塞补签和网络监控。
+                let probe_app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    crate::scheduler::probe_all(&probe_app, None).await;
+                });
                 crate::scheduler::tick(&app).await;
             }
         }

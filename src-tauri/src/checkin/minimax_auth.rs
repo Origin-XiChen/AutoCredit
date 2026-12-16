@@ -137,14 +137,46 @@ fn refresh_lock() -> &'static tokio::sync::Mutex<()> {
     LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
-pub fn load_token() -> Option<StoredToken> {
-    let encrypted = fs::read(token_path()).ok()?;
-    let plain = crate::store::dpapi::unprotect(&encrypted)?;
-    let token: StoredToken = serde_json::from_slice(&plain).ok()?;
+enum TokenState {
+    Missing,
+    Valid(StoredToken),
+    Unreadable(String),
+}
+
+fn load_token_state() -> TokenState {
+    let encrypted = match fs::read(token_path()) {
+        Ok(data) => data,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return TokenState::Missing,
+        Err(error) => return TokenState::Unreadable(format!("无法读取本地授权文件：{error}")),
+    };
+    let Some(plain) = crate::store::dpapi::unprotect(&encrypted) else {
+        return TokenState::Unreadable("无法解密本地授权文件".into());
+    };
+    let token: StoredToken = match serde_json::from_slice(&plain) {
+        Ok(token) => token,
+        Err(error) => return TokenState::Unreadable(format!("授权文件格式无效：{error}")),
+    };
     if token.access_token.trim().is_empty() {
-        return None;
+        return TokenState::Unreadable("授权文件缺少访问令牌".into());
     }
-    Some(token)
+    TokenState::Valid(token)
+}
+
+pub fn load_token() -> Option<StoredToken> {
+    match load_token_state() {
+        TokenState::Valid(token) => Some(token),
+        _ => None,
+    }
+}
+
+fn load_token_for_use() -> Result<Option<StoredToken>, EnsureError> {
+    match load_token_state() {
+        TokenState::Missing => Ok(None),
+        TokenState::Valid(token) => Ok(Some(token)),
+        TokenState::Unreadable(reason) => Err(EnsureError::Reauth(format!(
+            "MiniMax Code 本地授权文件损坏，请在设置中重新授权：{reason}"
+        ))),
+    }
 }
 
 pub fn save_token(token: &StoredToken) -> Result<(), String> {
@@ -152,7 +184,14 @@ pub fn save_token(token: &StoredToken) -> Result<(), String> {
     fs::create_dir_all(&dir).map_err(|error| format!("无法创建数据目录：{error}"))?;
     let plain = serde_json::to_vec(token).map_err(|error| format!("无法序列化授权：{error}"))?;
     let encrypted = crate::store::dpapi::protect(&plain)?;
-    fs::write(token_path(), encrypted).map_err(|error| format!("无法保存授权：{error}"))
+    let path = token_path();
+    let temp = path.with_extension("bin.tmp");
+    fs::write(&temp, encrypted).map_err(|error| format!("无法保存授权：{error}"))?;
+    if let Err(error) = fs::rename(&temp, &path) {
+        let _ = fs::remove_file(&temp);
+        return Err(format!("无法保存授权：{error}"));
+    }
+    Ok(())
 }
 
 pub fn clear_token() {
@@ -185,7 +224,7 @@ fn needs_refresh(token: &StoredToken) -> bool {
 
 /// 返回可用的独立授权令牌；未授权时返回 `Ok(None)`，由调用方回退客户端登录态。
 pub async fn ensure_access_token() -> Result<Option<StoredToken>, EnsureError> {
-    let Some(token) = load_token() else {
+    let Some(token) = load_token_for_use()? else {
         return Ok(None);
     };
     if !needs_refresh(&token) {
@@ -194,7 +233,7 @@ pub async fn ensure_access_token() -> Result<Option<StoredToken>, EnsureError> {
 
     let _guard = refresh_lock().lock().await;
     // 其他调用可能已完成续期，重新读取后再判断。
-    let Some(token) = load_token() else {
+    let Some(token) = load_token_for_use()? else {
         return Ok(None);
     };
     if !needs_refresh(&token) {
@@ -209,7 +248,14 @@ pub async fn ensure_access_token() -> Result<Option<StoredToken>, EnsureError> {
             // 保留本地令牌，让界面持续提示重新授权；用户可手动撤销。
             Err(EnsureError::Reauth(message))
         }
-        Err(RefreshError::Failed(message)) => Err(EnsureError::Failed(message)),
+        Err(RefreshError::Failed(message)) => {
+            // 刷新只是为了提前续期；旧令牌仍未过期时继续使用，等下一次再试。
+            if now_ms() < token.expires_at_ms {
+                Ok(Some(token))
+            } else {
+                Err(EnsureError::Failed(message))
+            }
+        }
     }
 }
 
@@ -393,11 +439,9 @@ pub async fn poll_device_auth() -> Result<AuthPoll, String> {
     let (status, json) = match response {
         Ok(value) => value,
         Err(error) => {
-            // 网络异常不结束授权会话，下一次轮询继续尝试。
-            if let Ok(mut guard) = pending_slot().lock() {
-                if let Some(current) = guard.as_mut() {
-                    current.next_poll_ms = now_ms() + current.interval_ms;
-                }
+            // 网络异常不结束授权会话，下一次轮询继续尝试；但若会话已被取消或替换则不回写。
+            if !advance_pending_if_current(&pending.device_code, pending.interval_ms) {
+                return Ok(stale_poll());
             }
             return Ok(AuthPoll {
                 state: PollState::Pending,
@@ -407,7 +451,9 @@ pub async fn poll_device_auth() -> Result<AuthPoll, String> {
     };
 
     let Some(json) = json else {
-        finish_pending();
+        if !finish_pending_if_current(&pending.device_code) {
+            return Ok(stale_poll());
+        }
         return Ok(AuthPoll {
             state: PollState::Error,
             message: Some(format!("授权服务返回无法解析（HTTP {status}）")),
@@ -421,7 +467,9 @@ pub async fn poll_device_auth() -> Result<AuthPoll, String> {
         let Some(refresh_token) = pick_string(data, &["refresh_token", "refreshToken"])
             .filter(|value| !value.is_empty())
         else {
-            finish_pending();
+            if !finish_pending_if_current(&pending.device_code) {
+                return Ok(stale_poll());
+            }
             return Ok(AuthPoll {
                 state: PollState::Error,
                 message: Some("授权响应缺少刷新令牌，请重新授权".into()),
@@ -436,7 +484,10 @@ pub async fn poll_device_auth() -> Result<AuthPoll, String> {
             expires_at_ms: now_ms() + expires_in * 1000,
             region: pending.region,
         };
-        finish_pending();
+        // 结束当前会话前确认它仍是本次轮询的会话，避免旧响应保存旧授权。
+        if !finish_pending_if_current(&pending.device_code) {
+            return Ok(stale_poll());
+        }
         save_token(&token)?;
         return Ok(AuthPoll {
             state: PollState::Authorized,
@@ -449,41 +500,45 @@ pub async fn poll_device_auth() -> Result<AuthPoll, String> {
         .to_lowercase();
     match state.as_str() {
         "pending" | "authorization_pending" | "" => {
-            advance_pending(pending.interval_ms);
+            if !advance_pending_if_current(&pending.device_code, pending.interval_ms) {
+                return Ok(stale_poll());
+            }
             Ok(AuthPoll {
                 state: PollState::Pending,
                 message: None,
             })
         }
         "slow_down" | "slowdown" => {
-            let interval = pending.interval_ms + 5000;
-            if let Ok(mut guard) = pending_slot().lock() {
-                if let Some(current) = guard.as_mut() {
-                    current.interval_ms = interval;
-                }
+            if slow_down_if_current(&pending.device_code).is_none() {
+                return Ok(stale_poll());
             }
-            advance_pending(interval);
             Ok(AuthPoll {
                 state: PollState::Pending,
                 message: None,
             })
         }
         "denied" | "access_denied" | "authorization_denied" => {
-            finish_pending();
+            if !finish_pending_if_current(&pending.device_code) {
+                return Ok(stale_poll());
+            }
             Ok(AuthPoll {
                 state: PollState::Denied,
                 message: Some("授权已被拒绝，请重新发起授权".into()),
             })
         }
         "expired" | "expired_token" | "code_expired" => {
-            finish_pending();
+            if !finish_pending_if_current(&pending.device_code) {
+                return Ok(stale_poll());
+            }
             Ok(AuthPoll {
                 state: PollState::Expired,
                 message: Some("授权码已过期，请重新发起授权".into()),
             })
         }
         _ => {
-            finish_pending();
+            if !finish_pending_if_current(&pending.device_code) {
+                return Ok(stale_poll());
+            }
             let description = pick_string(
                 data,
                 &["error_description", "message", "status_msg", "error_msg"],
@@ -497,18 +552,53 @@ pub async fn poll_device_auth() -> Result<AuthPoll, String> {
     }
 }
 
-fn advance_pending(delay_ms: i64) {
-    if let Ok(mut guard) = pending_slot().lock() {
-        if let Some(current) = guard.as_mut() {
-            current.next_poll_ms = now_ms() + delay_ms;
-        }
+/// 会话已被取消或替换时丢弃本次轮询结果，不触碰当前会话，也不向界面报错。
+fn stale_poll() -> AuthPoll {
+    AuthPoll {
+        state: PollState::Pending,
+        message: None,
     }
 }
 
-fn finish_pending() {
+fn advance_pending_if_current(device_code: &str, delay_ms: i64) -> bool {
     if let Ok(mut guard) = pending_slot().lock() {
-        *guard = None;
+        if let Some(current) = guard
+            .as_mut()
+            .filter(|current| current.device_code == device_code)
+        {
+            current.next_poll_ms = now_ms() + delay_ms;
+            return true;
+        }
     }
+    false
+}
+
+fn slow_down_if_current(device_code: &str) -> Option<i64> {
+    if let Ok(mut guard) = pending_slot().lock() {
+        if let Some(current) = guard
+            .as_mut()
+            .filter(|current| current.device_code == device_code)
+        {
+            current.interval_ms += 5000;
+            current.next_poll_ms = now_ms() + current.interval_ms;
+            return Some(current.interval_ms);
+        }
+    }
+    None
+}
+
+fn finish_pending_if_current(device_code: &str) -> bool {
+    if let Ok(mut guard) = pending_slot().lock() {
+        if guard
+            .as_ref()
+            .map(|current| current.device_code == device_code)
+            .unwrap_or(false)
+        {
+            *guard = None;
+            return true;
+        }
+    }
+    false
 }
 
 async fn request_device_code(

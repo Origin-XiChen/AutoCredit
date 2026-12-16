@@ -75,6 +75,7 @@ struct CheckinResult {
     ok: bool,
     credits: Option<i64>,
     message: Option<String>,
+    risk_blocked: bool,
 }
 
 #[derive(Default)]
@@ -299,14 +300,26 @@ impl CdpSession {
                         &["reward_amount", "reward", "credits", "quota"],
                     ),
                     message: None,
+                    risk_blocked: false,
                 });
             }
             let message =
                 pick_string(&json, &["msg", "message"]).unwrap_or_else(|| "豆包签到未完成".into());
+            let risk_blocked = json
+                .get("code")
+                .map(|code| {
+                    code.as_i64()
+                        .or_else(|| code.as_str().and_then(|text| text.parse().ok()))
+                        .unwrap_or(0)
+                        == 710010702
+                })
+                .unwrap_or(false)
+                || message.contains("710010702");
             return Some(CheckinResult {
                 ok: false,
                 credits: None,
                 message: Some(message),
+                risk_blocked,
             });
         }
         if self.read_page_state().await.success {
@@ -314,6 +327,7 @@ impl CdpSession {
                 ok: true,
                 credits: None,
                 message: None,
+                risk_blocked: false,
             });
         }
         None
@@ -567,6 +581,13 @@ async fn run_check_in(session: &CdpSession) -> Result<Outcome, String> {
                 credits,
             });
         }
+        if result.risk_blocked {
+            return Ok(Outcome {
+                status: RunStatus::Unavailable,
+                message: "豆包官方风控中（710010702），请过几个小时或明天再试，不要反复重试".into(),
+                credits: None,
+            });
+        }
         return Ok(Outcome {
             status: RunStatus::Failed,
             message: result
@@ -586,7 +607,9 @@ fn parse_status(json: &Value) -> Option<DoubaoStatus> {
     let data = json.get("data")?;
     let tasks = data.get("tasks")?.as_array()?;
     for item in tasks {
-        if item.get("campaign_code").and_then(Value::as_str) != Some("daily_signin") {
+        if item.get("campaign_code").and_then(Value::as_str) != Some("daily_signin")
+            && item.get("task_kind").and_then(Value::as_str) != Some("daily_signin")
+        {
             continue;
         }
         let Some(daily) = item.get("daily_checkin") else {

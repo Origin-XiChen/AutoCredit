@@ -82,9 +82,13 @@ pub fn start(app: AppHandle) {
             tokio::time::sleep(Duration::from_secs(15 * 60)).await;
         }
     });
+    let probe_handle = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(3)).await;
-        probe_all(&app, None).await;
+        probe_all(&probe_handle, None).await;
+    });
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(3)).await;
         tick(&app).await;
         loop {
             tokio::time::sleep(TICK).await;
@@ -230,7 +234,6 @@ pub async fn tick(app: &AppHandle) {
 /// 仅刷新已关闭程序的签到状态：更新状态但不触发任何签到或弹窗。
 pub async fn probe_disabled(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let _guard = state.scheduler_lock.lock().await;
     roll_date(app);
 
     // 离线时不探测，避免把网络失败误判成签到状态变化。
@@ -263,7 +266,9 @@ pub async fn probe_disabled(app: &AppHandle) {
 
     for id in targets {
         let ctx = context_for(app, id);
+        // 网络探测不持有调度锁，只在写回结果时短暂加锁，避免阻塞定时签到。
         let result = checkin::adapter_for(id).probe(ctx).await;
+        let _guard = state.scheduler_lock.lock().await;
         apply_probe(app, id, result);
     }
     emit_state(app);
@@ -271,7 +276,6 @@ pub async fn probe_disabled(app: &AppHandle) {
 
 pub async fn probe_all(app: &AppHandle, ids: Option<Vec<AppId>>) {
     let state = app.state::<AppState>();
-    let _guard = state.scheduler_lock.lock().await;
     roll_date(app);
 
     let targets = ids.unwrap_or_else(|| active_app_ids(app));
@@ -286,7 +290,9 @@ pub async fn probe_all(app: &AppHandle, ids: Option<Vec<AppId>>) {
 
     for id in targets {
         let ctx = context_for(app, id);
+        // 网络探测不持有调度锁，只在写回结果时短暂加锁，避免阻塞定时签到。
         let result = checkin::adapter_for(id).probe(ctx).await;
+        let _guard = state.scheduler_lock.lock().await;
         apply_probe(app, id, result);
     }
     emit_state(app);

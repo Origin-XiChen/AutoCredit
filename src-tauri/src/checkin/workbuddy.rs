@@ -4,7 +4,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
@@ -98,8 +98,12 @@ struct StatusInfo {
 }
 
 #[derive(Default)]
-pub struct WorkBuddyAdapter {
-    cache: Mutex<Option<CachedCredential>>,
+pub struct WorkBuddyAdapter;
+
+/// 适配器每次调用都会重新构造，缓存需要放在进程级静态变量中。
+fn credential_cache() -> &'static Mutex<Option<CachedCredential>> {
+    static CACHE: OnceLock<Mutex<Option<CachedCredential>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
 }
 
 impl WorkBuddyAdapter {
@@ -113,9 +117,12 @@ impl WorkBuddyAdapter {
         };
         let mtime = mtime_ms(&file);
         if !force {
-            if let Ok(cache) = self.cache.lock() {
+            if let Ok(cache) = credential_cache().lock() {
                 if let Some(cached) = cache.as_ref() {
-                    if cached.mtime_ms == mtime && now_ms() - cached.at < CACHE_TTL_MS {
+                    if cached.mtime_ms == mtime
+                        && cached.credential.source == file
+                        && now_ms() - cached.at < CACHE_TTL_MS
+                    {
                         return Ok(Some(cached.credential.clone()));
                     }
                 }
@@ -163,7 +170,7 @@ impl WorkBuddyAdapter {
             _ => decrypt_via_client(ctx, &file).await?,
         };
 
-        if let Ok(mut cache) = self.cache.lock() {
+        if let Ok(mut cache) = credential_cache().lock() {
             *cache = Some(CachedCredential {
                 credential: credential.clone(),
                 at: now_ms(),
@@ -248,7 +255,17 @@ impl WorkBuddyAdapter {
                 credits: None,
             });
         }
-        let status = status(&credential).await?;
+        let status = match status(&credential).await {
+            Ok(status) => status,
+            Err(message) => {
+                return Ok(ProbeResult {
+                    checked_in: false,
+                    status: RunStatus::Failed,
+                    message: format!("WorkBuddy 状态检测失败：{message}"),
+                    credits: None,
+                });
+            }
+        };
         if status.unauthorized {
             return Ok(ProbeResult {
                 checked_in: false,
@@ -721,12 +738,9 @@ fn versioned_app_beside(exe: &Path) -> Option<PathBuf> {
     versioned_app_executable(exe.parent()?)
 }
 
-/// 与 store.rs 中的 data_dir 保持一致。
+/// 与其他本地数据统一使用 store::data_dir（支持 AUTOCREDIT_DATA_DIR 隔离目录）。
 fn runtime_helper_path() -> PathBuf {
-    let dir = dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("AutoCredit")
-        .join("runtime");
+    let dir = crate::store::data_dir().join("runtime");
     let path = dir.join("wb-decrypt.cjs");
     if fs::read_to_string(&path)
         .map(|text| text != HELPER)

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { visibleAppIds } from '@shared/constants'
 import type { AppId, BootstrapState, LogEntry, UpdateMirror, UpdateStatus } from '@shared/types'
 import type { SettingsTab } from './Settings'
 import SettingsPage from './Settings'
@@ -27,6 +28,7 @@ export default function App() {
   const [detecting, setDetecting] = useState<AppId | null>(null)
   const [probing, setProbing] = useState(false)
   const [updateNotice, setUpdateNotice] = useState<UpdateStatus | null>(null)
+  const [lastUpdateStatus, setLastUpdateStatus] = useState<UpdateStatus | null>(null)
   const [updateMirrors, setUpdateMirrors] = useState<UpdateMirror[] | null>(null)
   const [mirrorsBusy, setMirrorsBusy] = useState(false)
   const [releaseNotes, setReleaseNotes] = useState<string | null>(null)
@@ -38,7 +40,9 @@ export default function App() {
 
   const networkOnline = state?.network?.online ?? true
   const failedCount = state
-    ? Object.values(state.runtime).filter((runtime) => runtime.status === 'failed').length
+    ? visibleAppIds(state.settings).filter(
+        (id) => state.apps[id]?.enabled && state.runtime[id]?.status === 'failed',
+      ).length
     : 0
   const statusTone = !state
     ? ''
@@ -61,21 +65,16 @@ export default function App() {
 
   useEffect(() => {
     let active = true
-    void Promise.all([window.autoCredit.getState(), window.autoCredit.getLogs()])
-      .then(([initial, initialLogs]) => {
-        if (!active) return
-        setState(initial)
-        setLogs([...initialLogs].reverse())
-      })
-      .catch(() => {
-        if (active) setState(null)
-      })
-
-    const offState = window.autoCredit.onState((next) => setState(next))
+    let stateUpdated = false
+    const offState = window.autoCredit.onState((next) => {
+      stateUpdated = true
+      setState(next)
+    })
     const offLog = window.autoCredit.onLog((entry) => {
       setLogs((previous) => [entry, ...previous].slice(0, 2000))
     })
     const offUpdate = window.autoCredit.onUpdateStatus((status) => {
+      setLastUpdateStatus(status)
       if (status.phase === 'error') {
         if (!status.version || dismissedUpdate.current === status.version) return
         setUpdateNotice((previous) =>
@@ -96,6 +95,8 @@ export default function App() {
       setUpdateNotice(status)
     })
     const offAbout = window.autoCredit.onOpenSettingsAbout(() => {
+      // 托盘“检查更新”属于手动操作，允许重新打开之前稍后的更新。
+      dismissedUpdate.current = null
       setPage('settings')
       setSettingsTab('about')
     })
@@ -104,6 +105,31 @@ export default function App() {
       setFocusApp(payload.appId)
       setPage('settings')
     })
+
+    void window.autoCredit
+      .getState()
+      .then((initial) => {
+        if (active && !stateUpdated) setState(initial)
+      })
+      .catch(() => {
+        if (active && !stateUpdated) setState(null)
+      })
+    void window.autoCredit
+      .getLogs()
+      .then((initialLogs) => {
+        if (!active) return
+        const initial = [...initialLogs].reverse()
+        setLogs((previous) => {
+          const merged = new Map<number, LogEntry>()
+          for (const entry of initial) merged.set(entry.id, entry)
+          for (const entry of previous) merged.set(entry.id, entry)
+          return [...merged.values()]
+            .sort((a, b) => b.ts - a.ts || b.id - a.id)
+            .slice(0, 2000)
+        })
+      })
+      .catch(() => {})
+
     return () => {
       active = false
       offState()
@@ -451,6 +477,11 @@ export default function App() {
                 onTabChange={setSettingsTab}
                 focusApp={focusApp}
                 onFocusHandled={() => setFocusApp(undefined)}
+                updateStatus={lastUpdateStatus}
+                onCheckUpdates={async () => {
+                  dismissedUpdate.current = null
+                  await window.autoCredit.checkUpdates()
+                }}
                 onToggleMaster={toggleMaster}
                 masterBusy={masterBusy}
                 onUpdateSettings={async (patch) => {

@@ -111,14 +111,27 @@ fn auth_candidates() -> Vec<(PathBuf, AuthRegion)> {
     ]
 }
 
+fn region_from_path(path: &Path) -> AuthRegion {
+    let lower = path.to_string_lossy().to_lowercase();
+    if lower
+        .split(|ch| ch == '\\' || ch == '/')
+        .any(|part| part == "io")
+    {
+        AuthRegion::Global
+    } else {
+        AuthRegion::Cn
+    }
+}
+
 fn custom_candidates(custom_path: &str) -> Vec<(PathBuf, AuthRegion)> {
     let value = expand_user_path(custom_path);
     if value.is_empty() {
         return Vec::new();
     }
     let path = PathBuf::from(value);
+    let region = region_from_path(&path);
     if !path.is_dir() {
-        return vec![(path, AuthRegion::Cn)];
+        return vec![(path, region)];
     }
     let mut candidates = Vec::new();
     for (name, region) in [("cn", AuthRegion::Cn), ("io", AuthRegion::Global)] {
@@ -127,8 +140,8 @@ fn custom_candidates(custom_path: &str) -> Vec<(PathBuf, AuthRegion)> {
             region,
         ));
     }
-    candidates.push((path.join("mcode-public").join("auth.json"), AuthRegion::Cn));
-    candidates.push((path.join("auth.json"), AuthRegion::Cn));
+    candidates.push((path.join("mcode-public").join("auth.json"), region));
+    candidates.push((path.join("auth.json"), region));
     candidates
 }
 

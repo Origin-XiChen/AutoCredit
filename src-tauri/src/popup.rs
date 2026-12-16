@@ -208,7 +208,7 @@ async fn settle(app: AppHandle, outcome: PopupOutcome) {
 pub(crate) fn position(window: &tauri::WebviewWindow) {
     let scale = window.scale_factor().unwrap_or(1.0);
     let size = window.outer_size().unwrap_or(tauri::PhysicalSize::new(372, 140));
-    let (right, bottom) = work_area().unwrap_or_else(|| {
+    let (right, bottom) = work_area(window).unwrap_or_else(|| {
         let monitor = window
             .current_monitor()
             .ok()
@@ -232,11 +232,32 @@ pub(crate) fn position(window: &tauri::WebviewWindow) {
 }
 
 #[cfg(windows)]
-fn work_area() -> Option<(i32, i32)> {
+fn work_area(window: &tauri::WebviewWindow) -> Option<(i32, i32)> {
     use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SystemParametersInfoW, SPI_GETWORKAREA,
     };
+
+    // 优先使用主窗口所在显示器的工作区，避免多显示器时弹窗跑到主屏。
+    let hwnd = window
+        .app_handle()
+        .get_webview_window("main")
+        .and_then(|main| main.hwnd().ok())
+        .or_else(|| window.hwnd().ok());
+    if let Some(hwnd) = hwnd {
+        let monitor = unsafe { MonitorFromWindow(hwnd.0, MONITOR_DEFAULTTONEAREST) };
+        if !monitor.is_null() {
+            let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+            info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if unsafe { GetMonitorInfoW(monitor, &mut info) } != 0 {
+                let rect = info.rcWork;
+                return Some((rect.right, rect.bottom));
+            }
+        }
+    }
 
     let mut rect = RECT {
         left: 0,
@@ -259,6 +280,6 @@ fn work_area() -> Option<(i32, i32)> {
 }
 
 #[cfg(not(windows))]
-fn work_area() -> Option<(i32, i32)> {
+fn work_area(_window: &tauri::WebviewWindow) -> Option<(i32, i32)> {
     None
 }

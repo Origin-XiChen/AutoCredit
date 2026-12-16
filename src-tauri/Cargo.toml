@@ -1,6 +1,6 @@
 [package]
 name = "autocredit"
-version = "1.4.0"
+version = "1.4.1"
 description = "Quiet daily check-in assistant for Trae CN, Qoder, Qoder CN and WorkBuddy"
 authors = ["XiChen"]
 edition = "2021"
@@ -35,7 +35,7 @@ base64 = "0.22"
 rand = "0.8"
 uuid = { version = "1", features = ["v4"] }
 dirs = "5"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.32", features = ["bundled", "serialize"] }
 percent-encoding = "2"
 tokio-tungstenite = "0.26"
 futures-util = "0.3"
@@ -46,6 +46,7 @@ thiserror = "2"
 windows-sys = { version = "0.59", features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
   "Win32_Security_Cryptography",
   "Win32_Storage_FileSystem",
   "Win32_System_Diagnostics_ToolHelp",
