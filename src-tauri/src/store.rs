@@ -16,6 +16,7 @@ pub struct Store {
     config_path: PathBuf,
     secrets_path: PathBuf,
     pub config: ConfigFile,
+    revision: u64,
     pub first_run: bool,
     secrets: HashMap<AppId, String>,
     secrets_ready: bool,
@@ -23,7 +24,10 @@ pub struct Store {
 
 impl Store {
     pub fn load() -> Self {
-        let data_dir = data_dir();
+        Self::load_from(data_dir())
+    }
+
+    fn load_from(data_dir: PathBuf) -> Self {
         let logs_dir = data_dir.join("logs");
         let _ = fs::create_dir_all(&logs_dir);
 
@@ -40,6 +44,7 @@ impl Store {
             config_path,
             secrets_path,
             config,
+            revision: 0,
             first_run,
             secrets,
             secrets_ready,
@@ -60,39 +65,38 @@ impl Store {
         self.config.runtime.get(&id).expect("app runtime")
     }
 
-    pub fn update_settings(&mut self, patch: Value) {
-        if let Ok(patch) = serde_json::from_value::<GlobalSettingsPatch>(patch) {
-            patch.apply(&mut self.config.settings);
-            self.save();
-        }
-    }
-
-    pub fn update_app(&mut self, id: AppId, patch: Value) {
-        if let Ok(patch) = serde_json::from_value::<AppConfigPatch>(patch) {
-            if let Some(app) = self.config.apps.get_mut(&id) {
-                let was_enabled = app.enabled;
-                patch.apply(app);
-                let enabled = app.enabled;
-                if was_enabled != enabled {
-                    if let Some(runtime) = self.config.runtime.get_mut(&id) {
-                        if enabled {
-                            runtime.disabled_baseline_status = None;
-                            runtime.disabled_baseline_message = None;
-                            runtime.disabled_change_status = None;
-                            runtime.disabled_change_message = None;
-                            runtime.disabled_change_at = None;
-                        } else {
-                            runtime.disabled_baseline_status = Some(runtime.status);
-                            runtime.disabled_baseline_message = Some(runtime.message.clone());
-                            runtime.disabled_change_status = None;
-                            runtime.disabled_change_message = None;
-                            runtime.disabled_change_at = None;
-                        }
-                    }
+    pub fn update_settings(&mut self, patch: Value) -> Result<(), String> {
+        let patch = serde_json::from_value::<GlobalSettingsPatch>(patch)
+            .map_err(|_| "设置格式无效")?;
+        let mut next = self.config.clone();
+        patch.apply(&mut next.settings);
+        if !next.settings.developer_mode {
+            next.settings.doubao_silent = false;
+            if next.apps.get(&AppId::Doubao).is_some_and(|app| app.enabled) {
+                AppConfigPatch {
+                    enabled: Some(false),
+                    ..Default::default()
                 }
-                self.save();
+                .apply_to(&mut next, AppId::Doubao)?;
             }
         }
+        self.commit(next)
+    }
+
+    pub fn update_app(&mut self, id: AppId, patch: Value) -> Result<(), String> {
+        let patch = serde_json::from_value::<AppConfigPatch>(patch)
+            .map_err(|_| "程序设置格式无效")?;
+        let mut next = self.config.clone();
+        patch.apply_to(&mut next, id)?;
+        self.commit(next)
+    }
+
+    // 配置与关闭时的状态基线一起落盘，失败时继续使用原来的内存状态。
+    fn commit(&mut self, next: ConfigFile) -> Result<(), String> {
+        self.write_config(&next)
+            .map_err(|_| "无法保存设置，请检查数据目录是否可写")?;
+        self.config = next;
+        Ok(())
     }
 
     pub fn update_runtime(&mut self, id: AppId, patch: AppRuntimePatch) {
@@ -105,7 +109,7 @@ impl Store {
         if let Some(runtime) = self.config.runtime.get_mut(&id) {
             patch.apply(runtime);
             runtime.updated_at = Some(now_iso());
-            if !enabled {
+            if !enabled && runtime.status != RunStatus::Running {
                 if runtime.disabled_baseline_status.is_none() {
                     // 旧配置或默认关闭的程序：第一次探测只建立基线，不算变化。
                     runtime.disabled_baseline_status = Some(runtime.status);
@@ -195,8 +199,11 @@ impl Store {
         self.save();
     }
 
-    pub fn bootstrap(&self, version: String, is_packaged: bool) -> BootstrapState {
+    pub fn bootstrap(&mut self, version: String, is_packaged: bool) -> BootstrapState {
+        // 在同一把配置锁内编号，避免较早的广播覆盖新保存的快照。
+        self.revision += 1;
         BootstrapState {
+            revision: self.revision,
             settings: self.config.settings.clone(),
             apps: self.config.apps.clone(),
             runtime: self.config.runtime.clone(),
@@ -213,15 +220,16 @@ impl Store {
         }
     }
 
-    pub fn save(&mut self) {
+    fn save(&mut self) {
         self.config.version = 1;
-        let Ok(text) = serde_json::to_string_pretty(&self.config) else {
-            return;
-        };
+        let _ = self.write_config(&self.config);
+    }
+
+    fn write_config(&self, config: &ConfigFile) -> std::io::Result<()> {
+        let text = serde_json::to_string_pretty(config)?;
         let temp = self.config_path.with_extension("json.tmp");
-        if fs::write(&temp, text).is_ok() {
-            let _ = fs::rename(&temp, &self.config_path);
-        }
+        fs::write(&temp, text)?;
+        fs::rename(&temp, &self.config_path)
     }
 
     fn save_secrets(&mut self) -> Result<(), String> {
@@ -316,6 +324,27 @@ struct AppConfigPatch {
 }
 
 impl AppConfigPatch {
+    fn apply_to(self, config: &mut ConfigFile, id: AppId) -> Result<(), String> {
+        if id == AppId::Doubao && self.enabled == Some(true) && !config.settings.developer_mode {
+            return Err("豆包签到属于实验功能，请先在设置中开启开发者模式".into());
+        }
+        let app = config.apps.get_mut(&id).ok_or("未知程序")?;
+        let was_enabled = app.enabled;
+        self.apply(app);
+        if was_enabled != app.enabled {
+            let runtime = config.runtime.entry(id).or_default();
+            // 正在签到是临时状态，等在途请求返回后再建立关闭基线。
+            let baseline = !app.enabled && runtime.status != RunStatus::Running;
+            runtime.disabled_baseline_status = baseline.then_some(runtime.status);
+            runtime.disabled_baseline_message = baseline.then(|| runtime.message.clone());
+            runtime.disabled_change_status = None;
+            runtime.disabled_change_message = None;
+            runtime.disabled_change_at = None;
+            runtime.boot_pending = false;
+        }
+        Ok(())
+    }
+
     fn apply(self, app: &mut AppConfig) {
         if let Some(v) = self.enabled {
             app.enabled = v;
@@ -409,6 +438,62 @@ pub fn is_valid_time(value: &str) -> bool {
     let hour: u32 = value[..2].parse().unwrap_or(99);
     let minute: u32 = value[3..].parse().unwrap_or(99);
     hour < 24 && minute < 60
+}
+
+#[cfg(test)]
+mod toggle_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn disable_round_trip_and_failed_save_keep_consistent_state() {
+        let dir = std::env::temp_dir().join(format!("autocredit-test-{}", uuid::Uuid::new_v4()));
+        let mut store = Store::load_from(dir.clone());
+        let id = AppId::QoderCn;
+        let original = store.bootstrap(String::new(), false);
+        store.update_app(id, json!({"enabled": false})).unwrap();
+        let saved = store.bootstrap(String::new(), false);
+        assert!(saved.revision > original.revision);
+        assert!(!saved.apps[&id].enabled);
+        let mut store = Store::load_from(dir.clone());
+        assert!(!store.app(id).enabled);
+        let baseline = store.runtime(id).disabled_baseline_status;
+        assert_eq!(baseline, Some(RunStatus::Idle));
+
+        // 模拟配置临时文件不可写；失败的启用操作不能清掉关闭时的状态基线。
+        let tmp = dir.join("config.json.tmp");
+        fs::create_dir(&tmp).unwrap();
+        assert!(store.update_app(id, json!({"enabled": true})).is_err());
+        assert!(!store.app(id).enabled);
+        assert_eq!(store.runtime(id).disabled_baseline_status, baseline);
+        assert!(!load_config(&store.config_path).apps[&id].enabled);
+        fs::remove_dir(tmp).unwrap();
+        store.update_app(id, json!({"enabled": true})).unwrap();
+        assert!(store.app(id).enabled);
+        assert!(store.runtime(id).disabled_baseline_status.is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn closing_during_checkin_uses_the_final_result_as_baseline() {
+        let dir = std::env::temp_dir().join(format!("autocredit-test-{}", uuid::Uuid::new_v4()));
+        let mut store = Store::load_from(dir.clone());
+        let id = AppId::Qoder;
+        store.update_runtime(id, AppRuntimePatch {
+            status: Some(RunStatus::Running),
+            ..Default::default()
+        });
+        store.update_app(id, json!({"enabled": false})).unwrap();
+        assert!(store.runtime(id).disabled_baseline_status.is_none());
+        store.update_runtime(id, AppRuntimePatch {
+            status: Some(RunStatus::Success),
+            ..Default::default()
+        });
+        assert_eq!(store.runtime(id).disabled_baseline_status, Some(RunStatus::Success));
+        assert!(store.runtime(id).disabled_change_status.is_none());
+        assert!(!store.app(id).enabled);
+        fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 pub(crate) fn data_dir() -> PathBuf {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { visibleAppIds } from '@shared/constants'
-import type { AppId, BootstrapState, LogEntry, UpdateMirror, UpdateStatus } from '@shared/types'
+import type { AppConfig, AppId, BootstrapState, LogEntry, UpdateMirror, UpdateStatus } from '@shared/types'
 import type { SettingsTab } from './Settings'
 import SettingsPage from './Settings'
 import LogsPage from './Logs'
@@ -38,7 +38,16 @@ export default function App() {
   const toastId = useRef(0)
   const dismissedUpdate = useRef<string | null>(null)
 
+  const acceptState = (next: BootstrapState): void => {
+    setState((current) =>
+      current?.revision != null && next.revision != null && next.revision <= current.revision
+        ? current
+        : next,
+    )
+  }
+
   const networkOnline = state?.network?.online ?? true
+  const hasEnabledApps = state && visibleAppIds(state.settings).some((id) => state.apps[id]?.enabled)
   const failedCount = state
     ? visibleAppIds(state.settings).filter(
         (id) => state.apps[id]?.enabled && state.runtime[id]?.status === 'failed',
@@ -46,7 +55,7 @@ export default function App() {
     : 0
   const statusTone = !state
     ? ''
-    : !state.settings.masterEnabled
+    : !state.settings.masterEnabled || !hasEnabledApps
       ? ''
       : !networkOnline
         ? ' offline'
@@ -57,18 +66,21 @@ export default function App() {
     ? '正在加载…'
     : !state.settings.masterEnabled
       ? '自动签到已暂停'
-      : !networkOnline
-        ? '网络已断开，联网后自动重试'
-        : failedCount > 0
-          ? `${failedCount} 个签到异常`
-          : '自动签到运行中'
+      : !hasEnabledApps
+        ? '暂无已启用的程序'
+        : !networkOnline
+          ? '网络已断开，联网后自动重试'
+          : failedCount > 0
+            ? `${failedCount} 个签到异常`
+            : '自动签到运行中'
 
   useEffect(() => {
     let active = true
     let stateUpdated = false
     const offState = window.autoCredit.onState((next) => {
+      if (!active) return
       stateUpdated = true
-      setState(next)
+      acceptState(next)
     })
     const offLog = window.autoCredit.onLog((entry) => {
       setLogs((previous) => [entry, ...previous].slice(0, 2000))
@@ -109,7 +121,7 @@ export default function App() {
     void window.autoCredit
       .getState()
       .then((initial) => {
-        if (active && !stateUpdated) setState(initial)
+        if (active && (!stateUpdated || initial.revision != null)) acceptState(initial)
       })
       .catch(() => {
         if (active && !stateUpdated) setState(null)
@@ -286,24 +298,39 @@ export default function App() {
             ? '重试下载'
             : '下载更新'
 
+  const saveChange = async (task: Promise<BootstrapState | void>): Promise<boolean> => {
+    let timer: number | undefined
+    try {
+      // 旧版桥接无回执，主动读回；超时后到达的快照仍按序号合并。
+      const confirmed = task.then(async (saved) => acceptState(saved ?? await window.autoCredit.getState()))
+      await Promise.race([
+        confirmed,
+        new Promise<never>((_, reject) => {
+          timer = window.setTimeout(() => reject(new Error('保存超时，请确认开关状态后重试')), 5000)
+        }),
+      ])
+      return true
+    } catch (error) {
+      notify(error instanceof Error ? error.message : typeof error === 'string' ? error : '保存失败', 'error')
+      return false
+    } finally {
+      window.clearTimeout(timer)
+    }
+  }
+
   const toggleMaster = async (next: boolean): Promise<void> => {
     setMasterBusy(true)
     try {
-      await window.autoCredit.setMaster(next)
-      notify(next ? '自动签到已开启' : '自动签到已暂停', next ? 'success' : 'info')
-    } catch (error) {
-      notify(error instanceof Error ? error.message : '操作失败', 'error')
+      if (await saveChange(window.autoCredit.setMaster(next))) {
+        notify(next ? '自动签到已开启' : '自动签到已暂停', next ? 'success' : 'info')
+      }
     } finally {
       setMasterBusy(false)
     }
   }
 
-  const toggleApp = async (id: AppId, next: boolean): Promise<void> => {
-    try {
-      await window.autoCredit.updateApp(id, { enabled: next })
-    } catch (error) {
-      notify(error instanceof Error ? error.message : '操作失败', 'error')
-    }
+  const updateApp = async (id: AppId, patch: Partial<AppConfig>): Promise<void> => {
+    await saveChange(window.autoCredit.updateApp(id, patch))
   }
 
   const runNow = async (id?: AppId): Promise<void> => {
@@ -428,7 +455,7 @@ export default function App() {
                   role="switch"
                   aria-checked={Boolean(state?.settings.masterEnabled)}
                   aria-label="自动签到主开关"
-                  className={`master-switch${state?.settings.masterEnabled ? ' on' : ''}${masterBusy ? ' pending' : ''}`}
+                  className={`master-switch${state?.settings.masterEnabled ? ' on' : ''}`}
                   disabled={!state || masterBusy}
                   aria-busy={masterBusy || undefined}
                   onClick={() => toggleMaster(!state?.settings.masterEnabled)}
@@ -454,7 +481,7 @@ export default function App() {
                 state={state}
                 onToggleMaster={toggleMaster}
                 masterBusy={masterBusy}
-                onToggleApp={toggleApp}
+                onToggleApp={(id, enabled) => updateApp(id, { enabled })}
                 onRunNow={runNow}
                 manualBusy={manualBusy}
                 onDetect={detect}
@@ -485,19 +512,9 @@ export default function App() {
                 onToggleMaster={toggleMaster}
                 masterBusy={masterBusy}
                 onUpdateSettings={async (patch) => {
-                  try {
-                    await window.autoCredit.updateSettings(patch)
-                  } catch (error) {
-                    notify(error instanceof Error ? error.message : '保存失败', 'error')
-                  }
+                  await saveChange(window.autoCredit.updateSettings(patch))
                 }}
-                onUpdateApp={async (id, patch) => {
-                  try {
-                    await window.autoCredit.updateApp(id, patch)
-                  } catch (error) {
-                    notify(error instanceof Error ? error.message : '保存失败', 'error')
-                  }
-                }}
+                onUpdateApp={updateApp}
                 onDetect={detect}
                 detecting={detecting}
                 onSavePat={async (id, pat) => {

@@ -326,6 +326,7 @@ pub struct NetworkStatus {
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct BootstrapState {
+    pub revision: u64,
     pub settings: GlobalSettings,
     pub apps: std::collections::HashMap<AppId, AppConfig>,
     pub runtime: std::collections::HashMap<AppId, AppRuntime>,

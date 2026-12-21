@@ -100,6 +100,8 @@ export interface NetworkStatus {
 }
 
 export interface BootstrapState {
+  /** Tauri 进程内的快照序号；旧版 Electron 不提供。 */
+  revision?: number
   settings: GlobalSettings
   apps: Record<AppId, AppConfig>
   runtime: Record<AppId, AppRuntime>
@@ -244,9 +246,9 @@ export interface AutoCreditApi {
   getState(): Promise<BootstrapState>
   onState(callback: (state: BootstrapState) => void): () => void
   onLog(callback: (entry: LogEntry) => void): () => void
-  setMaster(enabled: boolean): Promise<void>
-  updateSettings(patch: Partial<GlobalSettings>): Promise<void>
-  updateApp(id: AppId, patch: Partial<AppConfig>): Promise<void>
+  setMaster(enabled: boolean): Promise<BootstrapState | void>
+  updateSettings(patch: Partial<GlobalSettings>): Promise<BootstrapState | void>
+  updateApp(id: AppId, patch: Partial<AppConfig>): Promise<BootstrapState | void>
   savePat(id: AppId, pat: string): Promise<SavePatResult>
   clearPat(id: AppId): Promise<void>
   minimaxAuthStatus?(): Promise<MinimaxAuthStatus>
@@ -270,6 +272,7 @@ export interface AutoCreditApi {
   clearLogs(): Promise<void>
   exportLogs(): Promise<string | null>
   getPopupData(): Promise<PopupData | null>
+  onPopupUpdate?(callback: (data: PopupData) => void): () => void
   onPopupDismiss(callback: () => void): () => void
   onPopupPhase?(callback: (payload: PopupPhasePayload) => void): () => void
   popupCancel(): void

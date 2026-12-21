@@ -11,10 +11,10 @@ use crate::models::{
     app_meta, AppId, PopupApp, PopupData, PopupResult, PopupTone, POPUP_SECONDS,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PopupOutcome {
-    Cancelled,
-    Started,
+    Cancelled(Vec<AppId>),
+    Started(Vec<AppId>),
+    Dismissed,
 }
 
 #[derive(Serialize, Clone)]
@@ -28,7 +28,6 @@ struct PopupPhasePayload {
 struct Session {
     data: PopupData,
     cancel_tx: Option<oneshot::Sender<()>>,
-    result_tx: Option<oneshot::Sender<PopupOutcome>>,
 }
 
 #[derive(Default)]
@@ -54,11 +53,19 @@ impl PopupController {
         }
     }
 
-    fn is_active(&self) -> bool {
-        self.session
-            .lock()
-            .map(|session| session.is_some())
-            .unwrap_or(false)
+    fn remove_pending(&self, id: Option<AppId>) -> Option<PopupData> {
+        let mut guard = self.session.lock().ok()?;
+        let session = guard.as_mut()?;
+        session.cancel_tx.as_ref()?; // 倒计时结束后，已开始的任务仍需展示真实结果。
+        let previous = session.data.apps.len();
+        session.data.apps.retain(|item| id.is_some_and(|id| item.id != id));
+        if session.data.apps.is_empty() {
+            if let Some(tx) = session.cancel_tx.take() {
+                let _ = tx.send(());
+            }
+            return None;
+        }
+        (session.data.apps.len() != previous).then(|| session.data.clone())
     }
 
     fn take(&self) -> Option<Session> {
@@ -66,9 +73,52 @@ impl PopupController {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn countdown_keeps_other_apps_and_wakes_when_last_one_is_disabled() {
+        let (tx, mut rx) = oneshot::channel();
+        let apps = [AppId::Qoder, AppId::Trae]
+            .into_iter()
+            .map(|id| PopupApp { id, name: app_meta(id).name.into() })
+            .collect();
+        let controller = PopupController {
+            session: Mutex::new(Some(Session {
+                data: PopupData { apps, seconds: POPUP_SECONDS },
+                cancel_tx: Some(tx),
+            })),
+        };
+        let updated = controller.remove_pending(Some(AppId::Qoder)).unwrap();
+        assert_eq!(updated.apps.len(), 1);
+        assert_eq!(updated.apps[0].id, AppId::Trae);
+        assert_eq!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+        controller.remove_pending(Some(AppId::Trae));
+        assert!(controller.data().unwrap().apps.is_empty());
+        assert_eq!(rx.try_recv(), Ok(()));
+    }
+}
+
+fn popup_height(count: usize) -> f64 {
+    124.0 + count as f64 * 16.0
+}
+
+/// 关闭平台或暂停自动签到时缩减倒计时名单，不视为用户取消当天签到。
+pub fn remove_pending(app: &AppHandle, id: Option<AppId>) {
+    let state = app.state::<crate::state::AppState>();
+    if let Some(data) = state.popup.remove_pending(id) {
+        if let Some(window) = app.get_webview_window("popup") {
+            let _ = window.set_size(tauri::LogicalSize::new(372.0, popup_height(data.apps.len())));
+            position(&window);
+            let _ = app.emit_to("popup", "popup:update", data);
+        }
+    }
+}
+
 pub async fn show(app: AppHandle, controller: &PopupController, ids: Vec<AppId>) -> PopupOutcome {
-    if ids.is_empty() || controller.is_active() {
-        return PopupOutcome::Cancelled;
+    if ids.is_empty() {
+        return PopupOutcome::Dismissed;
     }
 
     let apps = ids
@@ -78,24 +128,20 @@ pub async fn show(app: AppHandle, controller: &PopupController, ids: Vec<AppId>)
             name: app_meta(*id).name.to_string(),
         })
         .collect::<Vec<_>>();
-    let data = PopupData {
-        apps: apps.clone(),
-        seconds: POPUP_SECONDS,
-    };
-
     let (cancel_tx, cancel_rx) = oneshot::channel();
-    let (result_tx, result_rx) = oneshot::channel();
     if let Ok(mut guard) = controller.session.lock() {
+        if guard.is_some() {
+            return PopupOutcome::Dismissed;
+        }
         *guard = Some(Session {
-            data: data.clone(),
+            data: PopupData { apps, seconds: POPUP_SECONDS },
             cancel_tx: Some(cancel_tx),
-            result_tx: Some(result_tx),
         });
     } else {
-        return PopupOutcome::Cancelled;
+        return PopupOutcome::Dismissed;
     }
 
-    let height = 124.0 + data.apps.len() as f64 * 16.0;
+    let height = popup_height(ids.len());
     if let Some(existing) = app.get_webview_window("popup") {
         let _ = existing.close();
     }
@@ -113,59 +159,50 @@ pub async fn show(app: AppHandle, controller: &PopupController, ids: Vec<AppId>)
 
     let Ok(window) = builder.build() else {
         let _ = controller.take();
-        return PopupOutcome::Cancelled;
+        return PopupOutcome::Dismissed;
     };
     position(&window);
     let _ = window.show();
 
-    let app_handle = app.clone();
-    tokio::spawn(async move {
-        let cancelled = tokio::select! {
-            _ = cancel_rx => true,
-            _ = tokio::time::sleep(Duration::from_secs(POPUP_SECONDS)) => false,
-        };
-        if cancelled {
-            settle(app_handle, PopupOutcome::Cancelled).await;
-        } else {
-            start_running(app_handle).await;
-        }
-    });
-
-    result_rx.await.unwrap_or(PopupOutcome::Cancelled)
-}
-
-async fn start_running(app: AppHandle) {
-    let state = app.state::<crate::state::AppState>();
-    let started = {
-        let Ok(mut guard) = state.popup.session.lock() else {
-            return;
+    tokio::select! {
+        _ = cancel_rx => (),
+        _ = tokio::time::sleep(Duration::from_secs(POPUP_SECONDS)) => (),
+    }
+    let (cancelled, remaining) = {
+        let Ok(mut guard) = controller.session.lock() else {
+            return PopupOutcome::Dismissed;
         };
         let Some(session) = guard.as_mut() else {
-            return;
+            return PopupOutcome::Dismissed;
         };
-        // 倒计时结束后不再允许取消，并通知弹出窗口进入签到中状态。
-        session.cancel_tx = None;
-        match session.result_tx.take() {
-            Some(tx) => tx.send(PopupOutcome::Started).is_ok(),
-            None => false,
-        }
+        let ids = session.data.apps.iter().map(|item| item.id).collect::<Vec<_>>();
+        (session.cancel_tx.take().is_none(), ids)
     };
-    if started {
-        let _ = app.emit_to(
-            "popup",
-            "popup:phase",
-            PopupPhasePayload {
-                phase: "running",
-                result: None,
-            },
-        );
+    if cancelled {
+        controller.take();
+        dismiss(&app).await;
+        return if remaining.is_empty() {
+            PopupOutcome::Dismissed
+        } else {
+            PopupOutcome::Cancelled(remaining)
+        };
     }
+    let _ = app.emit_to(
+        "popup",
+        "popup:phase",
+        PopupPhasePayload { phase: "running", result: None },
+    );
+    PopupOutcome::Started(remaining)
 }
 
-/// 签到流程结束后更新弹窗状态：先展示每个程序的结果，停留几秒后再淡出关闭。
+/// 先展示每个程序的结果，再淡出关闭。
 pub async fn finish(app: &AppHandle, result: PopupResult) {
     let state = app.state::<crate::state::AppState>();
     if state.popup.take().is_none() {
+        return;
+    }
+    if result.items.is_empty() {
+        dismiss(app).await;
         return;
     }
     let phase = match result.tone {
@@ -181,27 +218,15 @@ pub async fn finish(app: &AppHandle, result: PopupResult) {
             result: Some(result),
         },
     );
-    tokio::time::sleep(Duration::from_millis(5000)).await;
-    let _ = app.emit_to("popup", "popup:dismiss", ());
-    tokio::time::sleep(Duration::from_millis(180)).await;
-    if let Some(window) = app.get_webview_window("popup") {
-        let _ = window.close();
-    }
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    dismiss(app).await;
 }
 
-async fn settle(app: AppHandle, outcome: PopupOutcome) {
-    let state = app.state::<crate::state::AppState>();
-    let Some(session) = state.popup.take() else {
-        return;
-    };
-
+async fn dismiss(app: &AppHandle) {
     let _ = app.emit_to("popup", "popup:dismiss", ());
     tokio::time::sleep(Duration::from_millis(180)).await;
     if let Some(window) = app.get_webview_window("popup") {
         let _ = window.close();
-    }
-    if let Some(tx) = session.result_tx {
-        let _ = tx.send(outcome);
     }
 }
 

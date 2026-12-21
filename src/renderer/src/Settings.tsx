@@ -22,6 +22,7 @@ import {
   formatLastSuccess,
   nextRunText,
   scheduleTime,
+  statusMessage,
 } from './ui'
 
 export type SettingsTab = 'startup' | 'apps' | 'general' | 'about'
@@ -689,7 +690,7 @@ export default function SettingsPage({
                     </h2>
                     <p>{meta.description}</p>
                   </div>
-                  <StatusPill status={runtime.status} />
+                  <StatusPill status={app.enabled ? runtime.status : 'disabled'} />
                   <Switch
                     checked={app.enabled}
                     onChange={(enabled) => onUpdateApp(id, { enabled })}
@@ -700,7 +701,7 @@ export default function SettingsPage({
                 <div className="app-setting-meta">
                   <div>
                     <span>状态</span>
-                    <strong>{runtime.message}</strong>
+                    <strong>{statusMessage(id, state)}</strong>
                   </div>
                   <div>
                     <span>下次签到</span>

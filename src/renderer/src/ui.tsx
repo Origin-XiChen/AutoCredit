@@ -147,42 +147,27 @@ export function Switch({
   large?: boolean
   label?: string
 }) {
-  const [pendingTarget, setPendingTarget] = useState<boolean | null>(null)
-  const [showPending, setShowPending] = useState(false)
-  const pending = pendingTarget !== null && pendingTarget !== checked
+  const [request, setRequest] = useState<{ target: boolean } | null>(null)
+  const displayed = request?.target ?? checked
+  const pending = displayed !== checked
 
   useEffect(() => {
-    if (pendingTarget !== null && pendingTarget === checked) setPendingTarget(null)
-  }, [checked, pendingTarget])
-
-  useEffect(() => {
-    if (pendingTarget === null) return undefined
-    const timer = setTimeout(() => setPendingTarget(null), 5000)
-    return () => clearTimeout(timer)
-  }, [pendingTarget])
-
-  // 快速完成的开关不闪黄，超过 120ms 仍未完成才显示待处理状态。
-  useEffect(() => {
-    if (!pending) {
-      setShowPending(false)
-      return undefined
-    }
-    const timer = setTimeout(() => setShowPending(true), 120)
-    return () => clearTimeout(timer)
-  }, [pending])
+    if (request?.target === checked) setRequest(null)
+  }, [checked, request])
 
   const toggle = (): void => {
     if (disabled || pending) return
     const next = !checked
-    let result: void | Promise<void>
     try {
-      result = onChange(next)
+      const task = onChange(next)
+      if (!task) return
+      const operation = { target: next }
+      setRequest(operation)
+      // 广播可能先于回执到达，旧请求不能结束下一次操作。
+      const finish = (): void => setRequest((current) => (current === operation ? null : current))
+      void task.then(finish, finish)
     } catch {
       return
-    }
-    if (result && typeof (result as Promise<void>).then === 'function') {
-      setPendingTarget(next)
-      void (result as Promise<void>).catch(() => setPendingTarget(null))
     }
   }
 
@@ -190,11 +175,11 @@ export function Switch({
     <button
       type="button"
       role="switch"
-      aria-checked={pendingTarget ?? checked}
+      aria-checked={displayed}
       aria-busy={pending || undefined}
       aria-label={label ?? '开关'}
-      className={`switch${checked ? ' on' : ''}${large ? ' large' : ''}${showPending ? ' pending' : ''}`}
-      disabled={disabled}
+      className={`switch${displayed ? ' on' : ''}${large ? ' large' : ''}`}
+      disabled={disabled || pending}
       onClick={(event) => {
         event.stopPropagation()
         toggle()
@@ -218,8 +203,8 @@ export const STATUS_META: Record<RunStatus, { label: string; tone: string }> = {
   inactive: { label: '不在活动期', tone: 'orange' },
 }
 
-export function StatusPill({ status }: { status: RunStatus }) {
-  const meta = STATUS_META[status] ?? STATUS_META.idle
+export function StatusPill({ status }: { status: RunStatus | 'disabled' }) {
+  const meta = status === 'disabled' ? { label: '已关闭', tone: 'gray' } : STATUS_META[status] ?? STATUS_META.idle
   return (
     <span className={`status-pill tone-${meta.tone}`}>
       <i className="status-dot" />
@@ -296,9 +281,15 @@ export function scheduleTime(id: AppId, state: BootstrapState): string {
   return app.useCustomTime ? app.time : state.settings.defaultTime
 }
 
+export function statusMessage(id: AppId, state: BootstrapState): string {
+  const runtime = state.runtime[id]
+  if (!state.apps[id].enabled && runtime.status === 'running') return '已关闭，本次签到已开始，结束后将显示结果'
+  return runtime.message
+}
+
 export function nextRunText(id: AppId, state: BootstrapState): string {
-  if (!state.settings.masterEnabled) return '已暂停'
   if (!state.apps[id].enabled) return '已关闭'
+  if (!state.settings.masterEnabled) return '已暂停'
   const runtime = state.runtime[id]
   const time = scheduleTime(id, state)
   const today = appCheckinDateKey(id)

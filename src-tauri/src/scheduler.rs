@@ -15,6 +15,18 @@ const TICK: Duration = Duration::from_secs(15);
 const RETRY: Duration = Duration::from_secs(10 * 60);
 const MAX_ATTEMPTS: u32 = 3;
 
+#[derive(Clone, Copy)]
+enum Trigger {
+    Scheduled,
+    Manual,
+}
+
+fn can_start(config: &ConfigFile, id: AppId, trigger: Trigger) -> bool {
+    (matches!(trigger, Trigger::Manual) || config.settings.master_enabled)
+        && visible_app_ids(&config.settings).contains(&id)
+        && config.apps.get(&id).is_some_and(|app| app.enabled)
+}
+
 pub fn start(app: AppHandle) {
     {
         let state = app.state::<AppState>();
@@ -115,6 +127,9 @@ pub async fn tick(app: &AppHandle) {
 
     let mut ready = Vec::new();
     for id in due {
+        if !can_start(&current_config(app), id, Trigger::Scheduled) {
+            continue;
+        }
         let readiness = readiness_for(app, id);
         if !readiness.ready {
             write_runtime(
@@ -142,6 +157,8 @@ pub async fn tick(app: &AppHandle) {
     }
     crate::attention::sync(app);
     emit_state(app);
+    let config = current_config(app);
+    ready.retain(|id| can_start(&config, *id, Trigger::Scheduled));
     if ready.is_empty() {
         return;
     }
@@ -170,26 +187,31 @@ pub async fn tick(app: &AppHandle) {
             ));
         } else {
             state.logger.info(format!("即将为 {names} 签到，10 秒倒计时开始"));
-            match crate::popup::show(app.clone(), &state.popup, ready.clone()).await {
-                crate::popup::PopupOutcome::Cancelled => {
-                    for id in &ready {
+            match crate::popup::show(app.clone(), &state.popup, ready).await {
+                crate::popup::PopupOutcome::Dismissed => return,
+                crate::popup::PopupOutcome::Cancelled(ids) => {
+                    for id in ids {
+                        if !can_start(&current_config(app), id, Trigger::Scheduled) {
+                            continue;
+                        }
                         write_runtime(
                             app,
-                            *id,
+                            id,
                             AppRuntimePatch {
                                 status: Some(RunStatus::Cancelled),
                                 message: Some("今日签到已被取消，可在总览中手动签到".into()),
-                                last_attempt_date: Some(Some(date_key(*id))),
+                                last_attempt_date: Some(Some(date_key(id))),
                                 last_attempt_at: Some(Some(now_iso())),
                                 ..Default::default()
                             },
                         );
                     }
-                    state.logger.info(format!("已取消今日 {names} 的签到"));
+                    state.logger.info("已取消倒计时名单中的今日签到");
                     emit_state(app);
                     return;
                 }
-                crate::popup::PopupOutcome::Started => {
+                crate::popup::PopupOutcome::Started(ids) => {
+                    ready = ids;
                     state.logger.info("倒计时结束，开始签到");
                     popup_flow = true;
                 }
@@ -199,6 +221,9 @@ pub async fn tick(app: &AppHandle) {
 
     let mut results = Vec::new();
     for id in ready {
+        if !can_start(&current_config(app), id, Trigger::Scheduled) {
+            continue;
+        }
         if id == AppId::Doubao && checkin::doubao::restart_needed(&context_for(app, id)).await {
             if !crate::prompt::ask_doubao_restart(app).await {
                 let outcome = Outcome {
@@ -217,7 +242,9 @@ pub async fn tick(app: &AppHandle) {
             }
             state.logger.info("已确认重启豆包，开始签到");
         }
-        let outcome = execute(app, id).await;
+        let Some(outcome) = execute(app, id, Trigger::Scheduled).await else {
+            continue;
+        };
         results.push(PopupResultItem {
             id,
             name: app_meta(id).name.to_string(),
@@ -303,16 +330,11 @@ pub async fn run_now(app: &AppHandle, ids: Option<Vec<AppId>>) {
     let _guard = state.scheduler_lock.lock().await;
     roll_date(app);
 
-    let targets = match ids {
-        Some(ids) if !ids.is_empty() => ids
-            .into_iter()
-            .filter(|id| current_config(app).apps.get(id).map(|a| a.enabled).unwrap_or(false))
-            .collect::<Vec<_>>(),
-        _ => active_app_ids(app)
-            .into_iter()
-            .filter(|id| current_config(app).apps.get(id).map(|a| a.enabled).unwrap_or(false))
-            .collect::<Vec<_>>(),
-    };
+    let config = current_config(app);
+    let mut targets = ids
+        .filter(|ids| !ids.is_empty())
+        .unwrap_or_else(|| visible_app_ids(&config.settings));
+    targets.retain(|id| can_start(&config, *id, Trigger::Manual));
 
     if targets.is_empty() {
         state.logger.warn("没有可签到或已启用的程序", None);
@@ -329,6 +351,9 @@ pub async fn run_now(app: &AppHandle, ids: Option<Vec<AppId>>) {
     ));
 
     for id in targets {
+        if !can_start(&current_config(app), id, Trigger::Manual) {
+            continue;
+        }
         let readiness = readiness_for(app, id);
         if !readiness.ready {
             write_runtime(
@@ -361,30 +386,36 @@ pub async fn run_now(app: &AppHandle, ids: Option<Vec<AppId>>) {
             }
             state.logger.info("已确认重启豆包，开始签到");
         }
-        execute(app, id).await;
+        execute(app, id, Trigger::Manual).await;
     }
     crate::attention::sync(app);
     emit_state(app);
 }
 
-async fn execute(app: &AppHandle, id: AppId) -> Outcome {
+async fn execute(app: &AppHandle, id: AppId, trigger: Trigger) -> Option<Outcome> {
     let state = app.state::<AppState>();
     let started_at = now_iso();
     let today = date_key(id);
     let attempts = attempts_for(app, id) + 1;
 
-    write_runtime(
-        app,
-        id,
-        AppRuntimePatch {
-            status: Some(RunStatus::Running),
-            message: Some("正在签到…".into()),
-            attempts: Some(attempts),
-            last_attempt_date: Some(Some(today.clone())),
-            last_attempt_at: Some(Some(started_at)),
-            ..Default::default()
-        },
-    );
+    // 排队、倒计时和确认对话框期间均可关停。最终检查和标记开始必须在同一把锁内。
+    {
+        let mut store = state.store.lock().ok()?;
+        if !can_start(&store.config, id, trigger) {
+            return None;
+        }
+        store.update_runtime(
+            id,
+            AppRuntimePatch {
+                status: Some(RunStatus::Running),
+                message: Some("正在签到…".into()),
+                attempts: Some(attempts),
+                last_attempt_date: Some(Some(today)),
+                last_attempt_at: Some(Some(started_at)),
+                ..Default::default()
+            },
+        );
+    }
     emit_state(app);
     state
         .logger
@@ -394,7 +425,7 @@ async fn execute(app: &AppHandle, id: AppId) -> Outcome {
     let outcome = checkin::adapter_for(id).check_in(ctx).await;
     let result = outcome.clone();
     apply_outcome(app, id, outcome, attempts);
-    result
+    Some(result)
 }
 
 fn apply_outcome(app: &AppHandle, id: AppId, outcome: Outcome, attempts: u32) {
@@ -808,7 +839,10 @@ fn due_apps(app: &AppHandle) -> Vec<AppId> {
                 .get(id)
                 .map(|runtime| runtime.last_attempt_date.as_deref() == Some(date_key(*id).as_str()))
                 .unwrap_or(false);
-            if boot_immediate.contains(id) && !attempted_today {
+            if boot_immediate.contains(id)
+                && config.runtime.get(id).is_some_and(|runtime| runtime.boot_pending)
+                && !attempted_today
+            {
                 return network_ready;
             }
             if !is_time_reached(&schedule_time(&config, *id)) {

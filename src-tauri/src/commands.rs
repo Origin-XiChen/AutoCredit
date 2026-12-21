@@ -26,50 +26,42 @@ pub fn state_get(app: AppHandle) -> BootstrapState {
 }
 
 #[tauri::command]
-pub async fn master_set(app: AppHandle, enabled: bool) {
+pub async fn master_set(app: AppHandle, enabled: bool) -> Result<BootstrapState, String> {
     let state = app.state::<AppState>();
-    if let Ok(mut store) = state.store.lock() {
-        store.update_settings(serde_json::json!({ "masterEnabled": enabled }));
-    }
+    state.store.lock().map_err(|_| "无法访问设置")?
+        .update_settings(serde_json::json!({ "masterEnabled": enabled }))?;
     state
         .logger
         .info(if enabled { "自动签到已开启" } else { "自动签到已暂停" });
     crate::tray::refresh(&app);
-    emit_state(&app);
+    let saved = emit_state(&app);
     if enabled {
         tauri::async_runtime::spawn(async move {
             scheduler::tick(&app).await;
         });
+    } else {
+        crate::popup::remove_pending(&app, None);
     }
+    Ok(saved)
 }
 
 #[tauri::command]
-pub async fn settings_update(app: AppHandle, patch: Value) {
+pub async fn settings_update(app: AppHandle, patch: Value) -> Result<BootstrapState, String> {
     let state = app.state::<AppState>();
-    let developer_mode = patch
-        .get("developerMode")
-        .and_then(Value::as_bool);
     let allow_prerelease = patch
         .get("allowPrerelease")
         .and_then(Value::as_bool);
     let auto_launch = patch.get("autoLaunch").and_then(Value::as_bool);
     let master_enabled = patch.get("masterEnabled").and_then(Value::as_bool);
 
-    if let Ok(mut store) = state.store.lock() {
-        store.update_settings(patch.clone());
-        if developer_mode == Some(false) {
-            store.update_settings(serde_json::json!({ "doubaoSilent": false }));
-        }
-        // 开发者模式关闭时禁止保留或开启豆包静默签到。
-        if !store.settings().developer_mode && store.settings().doubao_silent {
-            store.update_settings(serde_json::json!({ "doubaoSilent": false }));
-        }
-        if developer_mode == Some(false) && store.app(AppId::Doubao).enabled {
-            store.update_app(AppId::Doubao, serde_json::json!({ "enabled": false }));
-            state
-                .logger
-                .info("开发者模式已关闭，豆包签到已停用");
-        }
+    let disabled_doubao = {
+        let mut store = state.store.lock().map_err(|_| "无法访问设置")?;
+        let was_enabled = store.app(AppId::Doubao).enabled;
+        store.update_settings(patch)?;
+        was_enabled && !store.app(AppId::Doubao).enabled
+    };
+    if disabled_doubao {
+        state.logger.info("开发者模式已关闭，豆包签到已停用");
     }
 
     if let Some(enabled) = auto_launch {
@@ -90,38 +82,31 @@ pub async fn settings_update(app: AppHandle, patch: Value) {
 
     state.logger.info("设置已更新");
     crate::tray::refresh(&app);
-    emit_state(&app);
+    let saved = emit_state(&app);
+    if master_enabled == Some(false) {
+        crate::popup::remove_pending(&app, None);
+    } else if disabled_doubao {
+        crate::popup::remove_pending(&app, Some(AppId::Doubao));
+    }
     crate::attention::sync(&app);
     if master_enabled != Some(false) {
         tauri::async_runtime::spawn(async move {
             scheduler::tick(&app).await;
         });
     }
+    Ok(saved)
 }
 
 #[tauri::command]
-pub async fn app_update(app: AppHandle, id: String, patch: Value) {
-    let Some(id) = AppId::parse(&id) else {
-        return;
-    };
+pub async fn app_update(app: AppHandle, id: String, patch: Value) -> Result<BootstrapState, String> {
+    let id = AppId::parse(&id).ok_or("未知程序")?;
     let state = app.state::<AppState>();
     let enable = patch.get("enabled").and_then(Value::as_bool);
-    if id == AppId::Doubao && enable == Some(true) {
-        let developer_mode = state
-            .store
-            .lock()
-            .map(|store| store.settings().developer_mode)
-            .unwrap_or(false);
-        if !developer_mode {
-            state
-                .logger
-                .warn("豆包签到属于实验功能，请先在设置中开启开发者模式", Some(id));
-            return;
-        }
-    }
-
-    if let Ok(mut store) = state.store.lock() {
-        store.update_app(id, patch.clone());
+    let custom = patch.get("useCustomTime").and_then(Value::as_bool);
+    state.store.lock().map_err(|_| "无法访问设置")?.update_app(id, patch)?;
+    let saved = emit_state(&app);
+    if enable == Some(false) {
+        crate::popup::remove_pending(&app, Some(id));
     }
 
     if let Some(enabled) = enable {
@@ -134,7 +119,7 @@ pub async fn app_update(app: AppHandle, id: String, patch: Value) {
             id,
         );
     }
-    if let Some(custom) = patch.get("useCustomTime").and_then(Value::as_bool) {
+    if let Some(custom) = custom {
         state.logger.info_app(
             format!(
                 "{} 独立签到时间已{}",
@@ -145,7 +130,7 @@ pub async fn app_update(app: AppHandle, id: String, patch: Value) {
         );
     }
     crate::attention::sync(&app);
-    emit_state(&app);
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -1184,9 +1169,10 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn emit_state(app: &AppHandle) {
-    let state = app.state::<AppState>();
-    let _ = app.emit("state:update", state.bootstrap());
+pub(crate) fn emit_state(app: &AppHandle) -> BootstrapState {
+    let snapshot = app.state::<AppState>().bootstrap();
+    let _ = app.emit("state:update", &snapshot);
+    snapshot
 }
 
 fn context_for(app: &AppHandle, id: AppId) -> AdapterContext {

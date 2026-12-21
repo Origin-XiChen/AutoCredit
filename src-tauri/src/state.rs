@@ -64,10 +64,11 @@ impl AppState {
         let mut boot = self
             .store
             .lock()
-            .map(|store| store.bootstrap(self.version.clone(), self.is_packaged))
+            .map(|mut store| store.bootstrap(self.version.clone(), self.is_packaged))
             .unwrap_or_else(|_| {
                 let fallback = ConfigFile::default();
                 BootstrapState {
+                    revision: 0,
                     settings: fallback.settings,
                     apps: fallback.apps,
                     runtime: fallback.runtime,

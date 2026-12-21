@@ -24,13 +24,14 @@
 | --- | --- |
 | 名称 | AutoCredit |
 | 当前版本 | **1.4.1**（Tauri 2 正式版）；Electron 1.1.5 为上一代实现，配置与密钥双向兼容 |
+| 未发布改动 | 平台开关保存确认与失败恢复、倒计时名单同步、排队任务关停检查、总览空状态 |
 | 平台 | Windows 10 / 11 桌面应用 |
 | 技术栈 | Tauri 2 + Rust + React 19 + TypeScript + tauri-plugin-updater；Electron 45 + electron-vite 代码保留在 `src/main` 供历史/桥接使用 |
 | 仓库 | https://github.com/Origin-XiChen/AutoCredit |
 | 分支 | `main`（Tauri 2 正式版）/ `tauri-migration`（迁移记录） |
 | 许可证 | GPL-3.0-only |
 | 安装包产物 | Tauri：`src-tauri/target/release/bundle/nsis/AutoCredit_<version>_x64-setup.exe` + `.sig`；Electron 历史产物：`release/AutoCredit-<version>-Setup.exe`、`.blockmap`、`latest.yml` |
-| 最后更新 | 2026-12-16 |
+| 最后更新 | 2026-12-21 |
 
 产品定位：每天在 **Trae CN、Qoder、Qoder CN、WorkBuddy、MiniMax Code** 上自动签到并领取积分。豆包为默认隐藏的实验功能，仅在设置中开启开发者模式后可见。
 
@@ -276,11 +277,13 @@ scripts/installer.mjs           引导器 prepare / dev / build 编排
 | 1.3.9 | 主界面下次签到时间感知开机立即签到：`runtime.bootPending` 为真时显示“开机联网后”，触发后恢复按设定时间显示 |
 | 1.4.0 | MiniMax Code 独立授权：设置页通过 OAuth 设备码授权一次，AutoCredit 用 DPAPI 保存自己的 access / refresh token 并在过期前自动续期，不再需要每天打开客户端；没有独立授权时仍回退本机客户端登录态 |
 | 1.4.1 | 修复一批稳定性与隐私问题：豆包静默 Cookie 改为内存解析不落盘，claim 需明确成功确认并支持多 profile 与新版加密判定；提醒窗口补齐权限与状态联动；修复路径解析 panic、WorkBuddy 断网误报、MiniMax 设备码轮询竞态/地区推断/续期回退、Trae 检测误报、豆包 CDP 任务识别与风控映射；修正 Qoder 10:00 签到日前端显示；修复设置高亮/Switch 状态、更新状态持久化与手动检查重试、日志初始化竞态、探测阻塞调度、多屏弹窗定位；Tauri 端实现「接收 dev 版本」预发布检查；安装失败不再丢失安装包；关闭开发者模式禁止开启豆包静默签到 |
+| 未发布 | 修复关闭平台后开关停在中间态：写入成功才确认，回执与状态广播按快照序号合并，失败或超时可重试；已关闭平台从倒计时中移除，批量与定时签到开始前复核开关，关停不等同于取消当天签到；已发出的请求保留真实结果；所有平台关闭时显示「暂无计划」；结果弹窗停留约 1.1 秒 |
 
 ---
 
 ## 7. 历史坑与既定决策
 
+- **开关与状态同步**：仅等待 `state:update` 会在事件缺失时让开关停在等待状态。Tauri 保存命令返回与广播相同的快照，主界面按进程内 `revision` 忽略旧消息。倒计时中关闭平台只移除待执行项，不写入当天 `cancelled`；已开始的任务完成后再建立关闭状态基线。
 - **弹窗被任务栏裁切**：使用全屏坐标定位底部会裁切圆角；最终位置是右侧 18px、任务栏上方 24px。
 - **弹窗底部尖角**：`.popup-card` 未设置 `box-sizing: border-box` 时，padding 会撑出窗口边界。
 - **开发版 Electron 启动即退出**：与已安装正式版的单实例锁冲突；测试必须使用独立 `--user-data-dir`。

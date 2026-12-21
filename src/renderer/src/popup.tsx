@@ -39,13 +39,21 @@ export default function PopupApp() {
   const [closing, setClosing] = useState(false)
 
   useEffect(() => {
-    void window.autoCredit.getPopupData().then(setData)
+    let active = true
+    // 同一次倒计时只会移除程序，不能让较早的初始数据把它们加回来。
+    const update = (next: PopupData | null): void => {
+      if (active && next) setData((prev) => (prev && prev.apps.length <= next.apps.length ? prev : next))
+    }
+    const offUpdate = window.autoCredit.onPopupUpdate?.(update)
+    void window.autoCredit.getPopupData().then(update)
     const offDismiss = window.autoCredit.onPopupDismiss(() => setClosing(true))
     const offPhase = window.autoCredit.onPopupPhase?.((payload) => {
       setPhase(payload.phase)
       if (payload.result) setResult(payload.result)
     })
     return () => {
+      active = false
+      offUpdate?.()
       offDismiss()
       offPhase?.()
     }
@@ -54,7 +62,7 @@ export default function PopupApp() {
   const cancel = (): void => {
     if (closing || phase !== 'countdown') return
     setClosing(true)
-    setTimeout(() => window.autoCredit.popupCancel(), 150)
+    window.autoCredit.popupCancel()
   }
 
   if (!data) return null

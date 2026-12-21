@@ -95,7 +95,10 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                     .unwrap_or(false);
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    commands::master_set(app, next).await;
+                    if let Err(error) = commands::master_set(app.clone(), next).await {
+                        refresh(&app);
+                        app.state::<AppState>().logger.error(error, None);
+                    }
                 });
             }
             "settings" => show_main(app),

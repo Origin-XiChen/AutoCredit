@@ -21,6 +21,7 @@ import {
   formatLastSuccess,
   nextRunText,
   scheduleTime,
+  statusMessage,
   totalCredits,
 } from './ui'
 
@@ -38,10 +39,10 @@ interface OverviewProps {
   onOpenSettings: (tab: SettingsTab, app?: AppId) => void
 }
 
-function overallNext(state: BootstrapState): string {
+function overallNext(state: BootstrapState, activeIds: AppId[]): string {
   if (!state.settings.masterEnabled) return '已暂停'
-  const pending = visibleAppIds(state.settings).filter((id) => {
-    if (!state.apps[id].enabled) return false
+  if (!activeIds.length) return '暂无计划'
+  const pending = activeIds.filter((id) => {
     const runtime = state.runtime[id]
     // 国际版、不在活动期等不可签到的程序不参与补签计时
     if (runtime.status === 'unavailable' || runtime.status === 'inactive') return false
@@ -192,7 +193,7 @@ export default function Overview({
   const appIds = visibleAppIds(state.settings)
   const activeIds = appIds.filter((id) => state.apps[id].enabled)
   const inactiveIds = appIds.filter((id) => !state.apps[id].enabled)
-  const next = overallNext(state)
+  const next = overallNext(state, activeIds)
   const statusLabel = (status?: RunStatus): string =>
     status ? STATUS_META[status]?.label ?? status : '未知'
   const changedInactive = inactiveIds
@@ -206,7 +207,7 @@ export default function Overview({
   const tickerItems = inactiveIds.map((id) => {
     const runtime = state.runtime[id]
     const tone = STATUS_META[runtime.status]?.tone ?? 'neutral'
-    const text = runtime.message?.trim() || STATUS_META[runtime.status]?.label || '状态未知'
+    const text = statusMessage(id, state)?.trim() || STATUS_META[runtime.status]?.label || '状态未知'
     return { id, tone, text: `${APP_META[id].name} · ${text}` }
   })
   const tickerDuration = `${Math.max(18, tickerItems.length * 6)}s`
@@ -251,11 +252,13 @@ export default function Overview({
             <i className={`live-dot${master ? ' on' : ''}`} />
             主开关
           </span>
-          <h2>{master ? '自动签到运行中' : '自动签到已暂停'}</h2>
+          <h2>{!master ? '自动签到已暂停' : activeIds.length ? '自动签到运行中' : '暂无已启用的程序'}</h2>
           <p>
-            {master
-              ? `每天 ${state.settings.defaultTime} 自动签到正在运行的程序；错过时间后会在电脑唤醒时立即补签。`
-              : '开启后只签到正在运行的程序，签到前会弹出 10 秒倒计时提醒。'}
+            {!activeIds.length
+              ? '在「已关闭」中选择要签到的程序。'
+              : master
+                ? `默认每天 ${state.settings.defaultTime} 为已启用的程序签到，设置了独立时间的程序按各自计划执行。`
+                : '开启后，已启用的程序会按计划自动签到。'}
           </p>
           <div className="hero-stats">
             <div className="hero-stat">
@@ -308,7 +311,7 @@ export default function Overview({
               label="自动签到主开关"
             />
           </div>
-          <span>{master ? '按计划静默运行' : '点击开启'}</span>
+          <span>{!master ? '点击开启' : activeIds.length ? '按计划运行' : '暂无计划'}</span>
           {inactiveIds.length > 0 && (
             <button type="button" className="hero-disabled-btn" onClick={openInactiveModal}>
               <IconArchive size={13} />
@@ -348,7 +351,7 @@ export default function Overview({
         <div>
           <span className="eyebrow">仪表盘</span>
           <h2>
-            正在签到 <em>{activeIds.length}</em>
+            已启用 <em>{activeIds.length}</em>
           </h2>
         </div>
         <span className="active-summary">
@@ -378,7 +381,7 @@ export default function Overview({
           <span className="empty-orb">
             <IconBolt size={22} />
           </span>
-          <strong>今天还没有正在签到的程序</strong>
+          <strong>所有程序均已关闭</strong>
           <p>点击主开关旁的「已关闭」按钮，打开管理窗口。</p>
         </div>
       )}
@@ -387,8 +390,10 @@ export default function Overview({
         <IconClock size={18} />
         <p>
           <strong>签到提醒</strong>
-          到点前屏幕右下角会弹出 10 秒倒计时窗口，红色圆环走完即自动签到；点击红色 × 可取消当天签到。
-          全屏、游戏或演示模式下不会弹窗，会直接静默签到。登录态失效或配置缺失时会单独弹出处理提醒，不受此开关和全屏状态影响。
+          {state.settings.showCheckinPopup
+            ? '签到前会弹出 10 秒倒计时，点击 × 可取消当天签到。全屏、游戏或演示时会静默签到。'
+            : '已关闭倒计时提醒，定时签到会静默执行。'}
+          已启用的程序需要重新登录或补充配置时，仍会单独提醒。
         </p>
       </div>
 
@@ -434,7 +439,7 @@ export default function Overview({
                       <AppGlyph id={id} size={34} />
                       <div className="inactive-copy">
                         <strong>{meta.name}</strong>
-                        <small>{runtime.message || meta.description}</small>
+                        <small>{statusMessage(id, state) || meta.description}</small>
                         {changed && (
                           <em className="inactive-change">
                             状态变化：{statusLabel(runtime.disabledBaselineStatus)} →{' '}
